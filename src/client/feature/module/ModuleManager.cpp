@@ -21,6 +21,10 @@
 #include "modules/hud/ClientTimeWeather.h"
 #include "modules/game/LowHealthIndicator.h"
 #include "modules/hud/FPSCounter.h"
+#include "modules/hud/ComboDisplay.h"
+#include "modules/hud/ReachDisplay.h"
+#include "modules/hud/ItemNotifier.h"
+#include "modules/game/Freelook.h"
 
 // Built-in modules. Register new ones here: everything else (ClickGUI listing,
 // HUD editor, settings panels, keybinds and config serialization) iterates this
@@ -45,6 +49,10 @@ ModuleManager::ModuleManager() {
     this->items.push_back(std::make_shared<Fullbright>());
     this->items.push_back(std::make_shared<ClientTimeWeather>());
     this->items.push_back(std::make_shared<LowHealthIndicator>());
+    this->items.push_back(std::make_shared<ComboDisplay>());
+    this->items.push_back(std::make_shared<ReachDisplay>());
+    this->items.push_back(std::make_shared<ItemNotifier>());
+    this->items.push_back(std::make_shared<Freelook>());
 
     for (auto& mod : items) {
         mod->onInit();

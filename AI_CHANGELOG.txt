@@ -1644,3 +1644,98 @@ at all (isVisible() is also what scripts read as "visible").
 Compile verification: out/build-verify exit 0, Latite.dll 4,467,712 bytes; tree removed after.
 The normal output is still locked by Minecraft (PID 3172), so it needs a relink after the game closes.
 Not verified in game. Uncommitted.
+
+=== Pass 61 - Combo Display (2026-11-28) ===
+New HUD module "Combo Display" (combodisplay, HUD category): listens to AttackEvent and increments
+when the local player hits a player (Actor::isPlayer), ignoring non-player targets. An UpdateEvent
+listener compares the local player's health each tick and resets the count on any health drop, so a
+hit back, fall damage or any other damage breaks the combo. Combo 0 stays collapsed outside the HUD
+editor; the first hit shows "N Combo". Settings: Plate, Plate colour, Plate opacity, Text colour,
+Bold, plus Sync theme. Registered in ModuleManager.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,474,368 bytes at 00:15:19. Not verified in game.
+Uncommitted until the in-game check.
+
+=== Pass 62 - Combo Display options and Reach Display (2026-11-28) ===
+Combo Display gained "Include mobs" (off by default), which counts living non-player targets too;
+item entities and other non-living actors are filtered out with target->getHealth(). "Always show"
+(off by default) keeps the counter visible at 0 Combo instead of collapsing the HUD.
+New HUD module "Reach Display" (reachdisplay): on AttackEvent it takes the local player's eye
+position (pos + 1.62) and the closest point of the target's bounding box, and shows the distance
+as "N.NN blocks". Plate, plate colour, plate opacity, text colour, bold and Sync theme settings.
+It stays collapsed until the first hit outside the HUD editor.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,484,096 bytes at 00:23:13. Not verified in game.
+Uncommitted together with Combo Display; the earlier working set is commit 2d8d41c1.
+
+=== Pass 63 - Combo Display hit validation and target lifecycle (2026-11-28) ===
+Hits during the target's hurt cooldown are now ignored: AttackEvent checks target->invulnerableTime
+before counting, so spam-clicking through invincibility no longer inflates the combo. Targets with
+no attributes component are skipped before getHealth() is called.
+Taking damage now also resets via a rising local-player invulnerableTime, which catches hits absorbed
+by armour or absorption hearts where the health value does not change.
+The current target's runtime ID is tracked, and each UpdateEvent verifies it is still in
+Level::getRuntimeActorList() with health above zero; a dead, despawned or unloaded target clears the
+combo, so the HUD no longer stays on a killed mob.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,483,584 bytes at 00:29:43. Not verified in game.
+Uncommitted with the rest of the Combo/Reach work on top of 2d8d41c1.
+
+=== Pass 64 - Reach Display timeout and options (2026-11-28) ===
+ReachDisplay now behaves like Combo Display: an accepted hit starts a 3-second timer, then the HUD
+collapses. "Include mobs" (off by default) limits tracking to players when off; non-living targets
+with no attributes component are skipped. "Always show" (off by default) keeps the plate visible and
+falls back to 0.00 blocks once the last hit is stale. Hits during the target's hurt cooldown are
+ignored, matching Combo Display's accepted-hit check.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,485,120 bytes at 00:35:55. Not verified in game.
+Uncommitted with all Combo/Reach work on top of 2d8d41c1.
+
+=== Pass 65 - Freelook and Item Notifier (2026-11-28) ===
+Freelook (freelook, GAME, default key V, held): TurnDeltaEvent stores the mouse delta on the module
+and zeroes it before the game applies it, so the player's rotation never changes. The accumulated
+offset is applied through UpdatePlayerCameraEvent while held; pitch is clamped and the camera snaps
+back on release. SensitivityEvent is read after Zoom so the camera turns at the same speed as normal
+look, including while zoomed. Client-side only; no rotation is sent to the server.
+Item Notifier (itemnotifier, HUD): scans the 36 inventory slots on UpdateEvent and compares item
+counts, then shows stacked toasts with the item icon, hover name and gained amount. Duration slider
+(3s default), plate/text/bold settings, fade-out, max 5 toasts. Icons use the existing MC-backdrop/
+MCDrawUtil item path. Detection is inventory-gain based, so crafting output or taking items out of a
+container also triggers a toast; the first scan after enabling only seeds the baseline.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,509,696 bytes at 00:43:45. Not verified in game.
+Uncommitted with Combo/Reach work on top of 2d8d41c1.
+
+=== Pass 66 - Fix Item Notifier crash on pickup (2026-11-28) ===
+Removed the ItemStackBase::getHoverName call made during the inventory update and stopped storing
+ItemStack* pointers in toasts. A toast now keeps only the item key, display name and amount, and
+ItemNotifier resolves a live inventory stack at draw time (again for the Minecraft backdrop pass).
+Names come from the item id, prettified. Added stronger stack/item validity checks before icons are
+drawn. This targets the two pickup-only crash candidates: a native hover-name call while the
+inventory is updating, and a stack pointer that moves/merges during the pickup.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,513,792 bytes at 00:48:13. Not reproduced locally;
+needs an in-game pickup test.
+Uncommitted with the rest of the module work on top of 2d8d41c1.
+
+=== Pass 67 - Fix Freelook applying the turn to the player (2026-11-28) ===
+Mouse look does not go through LocalPlayer::applyTurnDelta on this build, so TurnDeltaEvent was not
+firing while mouse look rotated the actor directly; the camera event was holding the camera still
+while the player turned. Freelook now records the player rotation when the key is pressed, absorbs any
+rotation the game actually applied into the camera offset each AfterMoveEvent/UpdateEvent/camera update,
+and pins ActorRotation, head yaw, body yaw and RenderRotation back to the original rotation. TurnDelta
+handling remains as a fallback for gamepad/script turns. Yaw deltas are wrapped to -180..180.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,515,328 bytes at 00:53:30. Not verified in game.
+Uncommitted with the rest of the module work on top of 2d8d41c1.
+
+=== Pass 68 - Freelook intercepts lookDelta before the player tick (2026-11-28) ===
+Dropped the after-the-fact rotation pinning that caused the head jitter. Freelook now listens to
+BeforeMoveEvent, takes MoveInputComponent::lookDelta before the input tick consumes it, adds it to the
+camera offset and sets the field to zero, so the player never receives the turn. The camera is still
+driven through UpdatePlayerCameraEvent. TurnDelta handling remains for gamepad/script turns. This
+targets the actual mouse path; if the input tick populates lookDelta after this event, the next step is
+an AfterMoveEvent fallback.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,513,792 bytes at 00:56:40. Not verified in game.
+Uncommitted with all module work on top of 2d8d41c1.
+
+=== Pass 69 - Vault Freelook (2026-11-28) ===
+Freelook is vaulted: static constexpr vaulted, visible = false, and the constructor returns before
+registering any input/camera listeners; beginLook also guards. The class, default key and plumbing are
+kept, but it is never listed in the ClickGUI and cannot react to input. Main Module Creation Plan.txt
+marks it VAULTED and records the revive steps.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,512,768 bytes at 00:59:37. Committed together with
+Combo Display, Reach Display, Item Notifier and the documentation.
