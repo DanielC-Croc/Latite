@@ -1723,7 +1723,13 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
         break;
     } break;
     case Setting::Type::Action: {
+        const std::wstring baseLabel = set->getDisplayName();
+        // Long action labels used to be clipped by the fixed 46% button width.
+        // Grow the button enough for the full label, up to the row width.
+        const float labelWidth =
+            dc.getTextSize(baseLabel, FontSelection::PrimarySemilight, textSize, false, false).x;
         float buttonWidth = std::min(size * 0.46f, checkboxSize * 7.f);
+        buttonWidth = std::min(size, std::max(buttonWidth, labelWidth + checkboxSize * 0.5f));
         RectF actionRect = d2d::controlAtStart(pos, size, buttonWidth, checkboxSize, rtl);
         bool contains = bypassClickThrough ? actionRect.contains(cursorPos) : this->shouldSelect(actionRect, cursorPos);
 
@@ -1753,7 +1759,7 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
         // says so instead of acting like an ordinary button.
         const bool armed = (set->armedCheck && set->armedCheck()) ||
                            (Latite::get().isRestoreDefaultsSetting(set) && Latite::get().isRestoreDefaultsArmed());
-        std::wstring label = set->getDisplayName();
+        std::wstring label = baseLabel;
         if (armed) label = L"Click again to confirm";
 
         dc.fillRoundedRectangle(actionRect, armed ? d2d::Color::RGB(0xC0, 0x4B, 0x3F).asAlpha(0.55f)
@@ -1764,9 +1770,9 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
 
         if (!armed) {
             const std::wstring hint = LocalizeString::get("client.ui.clickGui.rightClickDefault.name").value();
-            if (!hint.empty()) {
-                d2d::Rect hintRect { actionRect.right + checkboxSize * 0.5f, pos.y, pos.x + size,
-                                     pos.y + checkboxSize };
+            const float hintLeft = actionRect.right + checkboxSize * 0.5f;
+            if (!hint.empty() && hintLeft + checkboxSize < pos.x + size) {
+                d2d::Rect hintRect { hintLeft, pos.y, pos.x + size, pos.y + checkboxSize };
                 dc.drawSingleLineFitted(hintRect, hint, theme.mutedAt(GuiTheme::alphaTextMuted),
                                         FontSelection::PrimaryRegular, textSize * 0.9f,
                                         DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);

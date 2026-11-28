@@ -2,6 +2,7 @@
 #include "ArrowCounter.h"
 #include "HudText.h"
 #include "client/Latite.h"
+#include "mc/common/client/renderer/TexturePtr.h"
 #include "mc/common/entity/component/ActorEquipmentComponent.h"
 
 namespace {
@@ -18,9 +19,14 @@ bool isArrow(SDK::ItemStack* stack) {
 int countArrows(SDK::Player* player, SDK::ItemStack** iconStack) {
     int count = 0;
     auto consider = [&](SDK::ItemStack* stack) {
-        if (!isArrow(stack) || stack->itemCount == 0) return;
-        count += stack->itemCount;
-        if (iconStack && !*iconStack) *iconStack = stack;
+        if (!isArrow(stack)) return;
+        if (stack->itemCount > 0) {
+            count += stack->itemCount;
+            if (iconStack && !*iconStack) *iconStack = stack;
+        } else if (iconStack && !*iconStack) {
+            // Keep a zero-count stack as an icon fallback if one exists.
+            *iconStack = stack;
+        }
     };
 
     if (player->supplies && player->supplies->inventory) {
@@ -37,6 +43,17 @@ int countArrows(SDK::Player* player, SDK::ItemStack** iconStack) {
     }
 
     return count;
+}
+
+bool drawFallbackArrowIcon(MCDrawUtil& dc, Vec2 const& pos, float size) {
+    if (!dc.renderCtx) return false;
+
+    SDK::TexturePtr texture {};
+    dc.renderCtx->getTexture(&texture, SDK::ResourceLocation("textures/items/arrow", 0), false);
+    if (!texture.textureData) return false;
+
+    dc.drawImage(texture, pos, { size, size }, d2d::Colors::WHITE);
+    return true;
 }
 }
 
@@ -77,7 +94,9 @@ void ArrowCounter::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
     // An explicit {icon} token asks for the icon even when the automatic
     // Show icon option is off.
     const bool iconEnabled = std::get<BoolValue>(showIcon) || hudtext::splitIcon(pattern).hasIcon;
-    const bool canIcon = hasPlayer && iconStack != nullptr && iconEnabled;
+    // When the inventory has no arrows, the texture fallback below still gives
+    // the counter a real arrow icon for zero-count layouts.
+    const bool canIcon = hasPlayer && iconEnabled;
     const auto layout = hudtext::layoutIconText(
         ctx, pattern, { { L"arrows", hasPlayer ? std::to_wstring(count) : std::wstring(L"--") } }, canIcon,
         iconSize, iconGap, font, textSize);
@@ -117,7 +136,12 @@ void ArrowCounter::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
             // Flush the batched plate first, otherwise the icon can end up
             // underneath it.
             dc.flush(false, true);
-            dc.drawItem(iconStack, { padX + layout.iconX, (box.getHeight() - iconSize) / 2.f }, iconSize / 48.f);
+            const Vec2 iconPos { padX + layout.iconX, (box.getHeight() - iconSize) / 2.f };
+            if (iconStack) {
+                dc.drawItem(iconStack, iconPos, iconSize / 48.f);
+            } else {
+                drawFallbackArrowIcon(dc, iconPos, iconSize);
+            }
         }
 
         drawTextPart(dc, layout.before, layout.beforeX, layout.beforeWidth);
@@ -157,7 +181,7 @@ void ArrowCounter::renderMcBackdrop(MCDrawUtil& dc) {
         countArrows(player, &iconStack);
     }
     mcBackdropDrawn = false;
-    if (!backdropIconShown || !iconStack || backdropBox.getWidth() <= 0.f) return;
+    if (!backdropIconShown || backdropBox.getWidth() <= 0.f) return;
 
     if (std::get<BoolValue>(plate)) {
         d2d::Color fill = std::get<ColorValue>(plateColor).getMainColor();
@@ -167,6 +191,10 @@ void ArrowCounter::renderMcBackdrop(MCDrawUtil& dc) {
         dc.flush(false, true);
     }
 
-    dc.drawItem(iconStack, backdropIconPos, backdropIconSize / 48.f);
+    if (iconStack) {
+        dc.drawItem(iconStack, backdropIconPos, backdropIconSize / 48.f);
+    } else {
+        drawFallbackArrowIcon(dc, backdropIconPos, backdropIconSize);
+    }
     mcBackdropDrawn = true;
 }

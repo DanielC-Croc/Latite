@@ -1764,3 +1764,34 @@ CPS Show both clicks; {cps} and {right} are available in Text Output instead. Te
 caret when clicked inside the field. Added a live "Sync theme to module" selector and an apply button
 under the existing Sync theme action. Unknown tokens still stay literal; {{ and }} produce braces.
 Build: out/build/run-build.bat exit 0, Latite.dll 4,538,880 bytes at 14:52:11.
+
+=== Pass 73 - Sync buttons, zero-count icons and plate styles (2026-11-28) ===
+Committed the previous HUD text/icon work as 201d6cba before this pass. Action buttons now measure their
+label and widen up to the full settings row, so Sync theme and Apply theme to selected module are no
+longer clipped. Arrow and Totem counters now draw a vanilla item-texture fallback when their count is
+zero and the inventory has no matching stack. Added a Plate style setting to the HUD modules with
+Default (existing rounded look) and Minecraft (boxy plates, hotbar-style borders, square slot cells in
+Armor/Inventory and square Keystroke keys).
+Build: out/build/run-build.bat exit 0, Latite.dll 4,544,000 bytes at 15:12:47.
+
+=== Pass 74 - Match the Minecraft slot reference (2026-11-28) ===
+Reworked the Minecraft plate style around the provided hotbar-slot reference: a thick gray bevel with
+lighter top/left and darker bottom/right edges, a dark inset lip along the top and left, a thin light
+inner bottom/right edge, and an olive pixel-textured interior for Armor/Inventory slot cells. Larger
+plates and Keystroke keys use the same gray bevel with their configured fill colours. Default is
+unchanged. Build: out/build/run-build.bat exit 0, Latite.dll 4,545,024 bytes at 15:20:27.
+
+=== Pass 75 - Use the real Bedrock hotbar slot textures (2026-11-28) ===
+Renamed the visible setting to Slot style. The Minecraft item-cell style now assembles the real 22x22
+Bedrock slot from textures/ui/hotbar_start_cap, textures/ui/hotbar_1 and textures/ui/hotbar_end_cap,
+mapping the vanilla 15x15 olive body onto the full HUD slot and drawing the frame outward so item icons
+no longer overlap it. Slot textures are cached and queued, then flushed once after the plate mesh.
+Plate and Keystroke bevels remain the matching gray frame. Build: out/build/run-build.bat exit 0,
+Latite.dll 4,547,072 bytes at 15:38:56.
+
+=== Pass 76 - Remove slot styling (2026-11-28) ===
+Removed the Slot style setting, the Minecraft slot/plate custom drawing, the Bedrock hotbar textures,
+the texture queue helpers and all related HUD helper methods. Restored the original rounded plate
+backgrounds, rounded Armor/Inventory slot backgrounds, and rounded Keystroke key rendering. The sync
+button sizing and zero-count icon fallback from the previous pass remain. Build: out/build/run-build.bat
+exit 0, Latite.dll 4,540,928 bytes at 15:48:50.
