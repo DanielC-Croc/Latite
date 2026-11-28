@@ -1079,3 +1079,16 @@ Notes
 
 Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
 (4,364,800 bytes). Not verified in-game.
+=== Pass 33 - Offhand counting (2026-11-28) ===
+User: counters missed items held in the offhand. Not committed until verified.
+
+Changed
+    src/client/feature/module/modules/hud/TotemCounter.cpp
+    src/client/feature/module/modules/hud/ArrowCounter.cpp
+        - After scanning inventory slots 0-35, also read the equipment hand
+          container's slot 1 (slot 0 is main hand, 1 is off-hand) and add it to
+          the count. Slot 0 is skipped because the selected hotbar slot is
+          already covered by the inventory scan.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,365,312 bytes). Left uncommitted pending in-game verification.

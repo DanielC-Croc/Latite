@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "ArrowCounter.h"
 #include "client/Latite.h"
+#include "mc/common/entity/component/ActorEquipmentComponent.h"
 
 ArrowCounter::ArrowCounter()
     : HUDModule("arrowcounter", L"Arrow Counter", L"Counts the arrows in your inventory.", Module::HUD) {
@@ -35,6 +36,19 @@ void ArrowCounter::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
 
                 if (item->id.getString().find("arrow") != std::string::npos) {
                     count += stack->itemCount;
+                }
+            }
+        }
+
+        // The equipment hand container is main hand (0) and off-hand (1).
+        if (auto* equipment = player->tryGetComponent<SDK::ActorEquipmentComponent>()) {
+            if (equipment->handContainer) {
+                SDK::ItemStack* stack = equipment->handContainer->getItem(1);
+                if (stack && stack->item) {
+                    SDK::Item* item = *stack->item;
+                    if (item && item->id.getString().find("arrow") != std::string::npos) {
+                        count += stack->itemCount;
+                    }
                 }
             }
         }

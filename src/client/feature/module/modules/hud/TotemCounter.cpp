@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "TotemCounter.h"
 #include "client/Latite.h"
+#include "mc/common/entity/component/ActorEquipmentComponent.h"
 
 TotemCounter::TotemCounter()
     : HUDModule("totemcounter", L"Totem Counter", L"Counts the totems of undying in your inventory.",
@@ -36,6 +37,19 @@ void TotemCounter::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
 
                 if (item->id.getString().find("totem") != std::string::npos) {
                     count += stack->itemCount;
+                }
+            }
+        }
+
+        // The equipment hand container is main hand (0) and off-hand (1).
+        if (auto* equipment = player->tryGetComponent<SDK::ActorEquipmentComponent>()) {
+            if (equipment->handContainer) {
+                SDK::ItemStack* stack = equipment->handContainer->getItem(1);
+                if (stack && stack->item) {
+                    SDK::Item* item = *stack->item;
+                    if (item && item->id.getString().find("totem") != std::string::npos) {
+                        count += stack->itemCount;
+                    }
                 }
             }
         }
