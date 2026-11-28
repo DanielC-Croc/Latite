@@ -1288,3 +1288,22 @@ Changed
 
 Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
 (4,420,096 bytes). Uncommitted pending in-game verification.
+=== Pass 43 - Inventory HUD (2026-11-28) ===
+User: 9x3 grid listing the main inventory. Not committed until verified in game.
+
+Changed
+    src/client/feature/module/modules/hud/InventoryHUD.*
+        - Fixed 9 columns x 3 rows, using Bedrock's main inventory slots 9-35
+          (slots 0-8 are the hotbar and are intentionally not shown).
+        - All 27 slots have a subtle frame, including empty slots, so the grid
+          stays aligned and visible in the editor.
+        - Real ItemStacks are drawn through the game GUI renderer, preserving
+          trims, glint and item variants.
+        - Stack counts drawn in the bottom-right of each occupied slot, with a
+          shadow and a Show stack counts toggle.
+        - Plate/text/bold styling and Visuals grouping match the other HUDs.
+    src/client/feature/module/ModuleManager.cpp
+        - Registers InventoryHUD.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,430,336 bytes). Uncommitted pending in-game verification.
