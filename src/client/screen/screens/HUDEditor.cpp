@@ -21,7 +21,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 HUDEditor::HUDEditor()
-    : dragMod(nullptr) {
+    : dragMod(nullptr)
+    , resizeMod(nullptr) {
     // Opened from the HUD category of the ClickGUI instead of a global hotkey.
     this->key = KeyValue();
 
@@ -270,7 +271,11 @@ void HUDEditor::onKey(Event& evGeneric) {
     ev.setCancelled();
 }
 
-void HUDEditor::renderModules(SDK::MinecraftUIRenderContext* ctx, bool forceMinecraftOnly) {
+void HUDEditor::renderInMenu() {
+    renderModules(nullptr, false, true);
+}
+
+void HUDEditor::renderModules(SDK::MinecraftUIRenderContext* ctx, bool forceMinecraftOnly, bool forMenu) {
     if (!isActive()) {
         DrawHUDModulesEvent ev {};
         if (Eventing::get().dispatch(ev)) return; // if cancelled
@@ -296,7 +301,7 @@ void HUDEditor::renderModules(SDK::MinecraftUIRenderContext* ctx, bool forceMine
 
     lastScreenSize = guiData->screenSize;
 
-    if (isActive() || SDK::ClientInstance::get()->minecraftGame->isCursorGrabbed()) {
+    if (isActive() || SDK::ClientInstance::get()->minecraftGame->isCursorGrabbed() || forMenu) {
         Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
             if (!Latite::get().useMinecraftRenderer()) {
                 if ((forceMinecraftOnly || Latite::get().useMinecraftRenderer()) ^
@@ -323,7 +328,7 @@ void HUDEditor::renderModule(HUDModule* mod, SDK::MinecraftUIRenderContext* ctx)
         D2D1::Matrix3x2F oTrans;
         if (isActive()) mod->renderFrame(dc);
         dc.ctx->GetTransform(&oTrans);
-        dc.ctx->SetTransform(D2D1::Matrix3x2F::Scale(mod->getScale(), mod->getScale()) *
+        dc.ctx->SetTransform(D2D1::Matrix3x2F::Scale(mod->getScaleX(), mod->getScaleY()) *
                              D2D1::Matrix3x2F::Translation(mod->getRect().left, mod->getRect().top));
         mod->render(dc, false, isActive());
         dc.ctx->SetTransform(oTrans);
@@ -335,7 +340,7 @@ void HUDEditor::renderModule(HUDModule* mod, SDK::MinecraftUIRenderContext* ctx)
         glm::mat4 transform { 1.f };
         transform = glm::translate(transform,
                                    glm::vec3(mod->getRect().left * dc.guiScale, mod->getRect().top * dc.guiScale, 0.f));
-        transform = glm::scale(transform, glm::vec3(mod->getScale(), mod->getScale(), 1.f));
+        transform = glm::scale(transform, glm::vec3(mod->getScaleX(), mod->getScaleY(), 1.f));
         dc.scn->matrix->matrixStack.push(transform);
         mod->render(dc, false, isActive());
         dc.flush();
@@ -347,45 +352,111 @@ void HUDEditor::renderModule(HUDModule* mod, SDK::MinecraftUIRenderContext* ctx)
             MCDrawUtil dc { ctx, Latite::get().getFont() };
             if (hovering) mod->renderSelected(dc);
             mod->renderPost(dc);
+            drawResizeHandle(dc, mod);
             dc.flush();
         } else {
             D2DUtil dc;
             if (hovering) mod->renderSelected(dc);
             mod->renderPost(dc);
+            drawResizeHandle(dc, mod);
         }
+    }
+}
+
+d2d::Rect HUDEditor::resizeHandleRect(HUDModule* mod) {
+    constexpr float handle = 13.f;
+    const d2d::Rect rc = mod->getRect();
+    return { rc.right - handle, rc.bottom - handle, rc.right, rc.bottom };
+}
+
+void HUDEditor::drawResizeHandle(DrawUtil& dc, HUDModule* mod) {
+    const d2d::Rect rc = resizeHandleRect(mod);
+    const d2d::Color fill = resizeMod == mod ? d2d::Color(0.5f, 1.f, 1.f, 1.f) : d2d::Color(1.f, 1.f, 1.f, 0.55f);
+    dc.fillRoundedRectangle(rc, fill, 3.f);
+    dc.drawRoundedRectangle(rc, d2d::Color(0.f, 0.f, 0.f, 0.45f), 3.f, 1.f);
+}
+
+void HUDEditor::doResize(Vec2 const& cursorPos) {
+    if (!resizeMod) return;
+
+    const float dx = cursorPos.x - resizeStartMouse.x;
+    const float dy = cursorPos.y - resizeStartMouse.y;
+    const float step = std::max(1.f, Latite::get().getHudResizeStep());
+    const float base = std::max(0.01f, resizeMod->getScale());
+
+    // Both axes follow the mouse independently: sideways changes width, vertical
+    // changes height, diagonal changes both. Quantising to the step keeps a
+    // couple of pixels of jitter from changing anything.
+    if (resizeNaturalWidth > 0.f) {
+        const float target = std::max(step, resizeStartWidth + std::round(dx / step) * step);
+        resizeMod->setSizeX(target / resizeNaturalWidth / base);
+    }
+
+    if (resizeNaturalHeight > 0.f) {
+        const float target = std::max(step, resizeStartHeight + std::round(dy / step) * step);
+        resizeMod->setSizeY(target / resizeNaturalHeight / base);
     }
 }
 
 void HUDEditor::doDragging() {
     auto& cursorPos = SDK::ClientInstance::get()->cursorPos;
+    const bool isDown = mouseButtons[0];
 
-    bool isDown = mouseButtons[0];
+    if (resizeMod) {
+        if (!isDown) {
+            resizeMod = nullptr;
+        } else {
+            doResize(cursorPos);
+        }
+        return;
+    }
+
     if (dragMod) {
         if (!isDown) {
             dragMod = nullptr;
         } else {
             dragMod->setPos(cursorPos - dragOffset);
         }
-    } else {
-        // Find a dragging element
-        if (isDown) {
-            bool doDrag = true;
-            Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
-                if (doDrag) {
-                    if (mod->isEnabled() && mod->isHud()) {
-                        HUDModule* rMod = static_cast<HUDModule*>(mod.get());
-                        if (!rMod->isActive()) return;
-                        if (shouldSelect(rMod->getRect(), cursorPos)) {
-                            dragMod = rMod;
-                            Vec2 pos = rMod->getRect().getPos();
-                            dragOffset = cursorPos - pos;
-                            doDrag = false;
-                        }
-                    }
-                }
-            });
-        }
+        return;
     }
+
+    if (!isDown) return;
+
+    // The corner handle wins over moving, so a module cannot be dragged out
+    // from under the resize grip.
+    bool grabbed = false;
+    Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
+        if (grabbed) return;
+        if (!mod->isEnabled() || !mod->isHud()) return;
+
+        auto* hud = static_cast<HUDModule*>(mod.get());
+        if (!hud->isActive()) return;
+        if (!resizeHandleRect(hud).contains(cursorPos)) return;
+
+        resizeMod = hud;
+        resizeStartMouse = cursorPos;
+        resizeStartWidth = hud->getRect().getWidth();
+        resizeStartHeight = hud->getRect().getHeight();
+        resizeNaturalWidth = hud->getRectNonScaled().getWidth();
+        resizeNaturalHeight = hud->getRectNonScaled().getHeight();
+        grabbed = true;
+    });
+    if (grabbed) return;
+
+    bool doDrag = true;
+    Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
+        if (doDrag) {
+            if (mod->isEnabled() && mod->isHud()) {
+                HUDModule* rMod = static_cast<HUDModule*>(mod.get());
+                if (!rMod->isActive()) return;
+                if (shouldSelect(rMod->getRect(), cursorPos)) {
+                    dragMod = rMod;
+                    dragOffset = cursorPos - rMod->getRect().getPos();
+                    doDrag = false;
+                }
+            }
+        }
+    });
 }
 
 void HUDEditor::doSnapping(Vec2 const&) {
@@ -550,6 +621,66 @@ void HUDEditor::doSnapping(Vec2 const&) {
                 dc.brush->SetColor(col.get());
                 dc.ctx->DrawLine({ 0.f, snap }, { ss.x, snap }, dc.brush, thickness);
                 dragMod->setPos({ dragMod->getRect().getPos().x, pred.left });
+            }
+        }
+        // Snap to the other HUD modules: edges and centres on both axes, so
+        // objects sit flush beside each other and line up at similar heights.
+        {
+            const d2d::Rect me = dragMod->getRect();
+            float bestX = snapRange;
+            float bestY = snapRange;
+            float offsetX = 0.f;
+            float offsetY = 0.f;
+            float lineX = 0.f;
+            float lineY = 0.f;
+            bool haveX = false;
+            bool haveY = false;
+
+            Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
+                if (!mod->isEnabled() || !mod->isHud() || mod.get() == dragMod) return;
+
+                auto* other = static_cast<HUDModule*>(mod.get());
+                if (!other->isActive()) return;
+
+                const d2d::Rect rc = other->getRect();
+                const float mineX[3] = { me.left, me.center().x, me.right };
+                const float theirsX[3] = { rc.left, rc.center().x, rc.right };
+                const float mineY[3] = { me.top, me.center().y, me.bottom };
+                const float theirsY[3] = { rc.top, rc.center().y, rc.bottom };
+
+                for (float a : mineX) {
+                    for (float b : theirsX) {
+                        const float diff = b - a;
+                        if (std::abs(diff) < bestX) {
+                            bestX = std::abs(diff);
+                            offsetX = diff;
+                            lineX = b;
+                            haveX = true;
+                        }
+                    }
+                }
+
+                for (float a : mineY) {
+                    for (float b : theirsY) {
+                        const float diff = b - a;
+                        if (std::abs(diff) < bestY) {
+                            bestY = std::abs(diff);
+                            offsetY = diff;
+                            lineY = b;
+                            haveY = true;
+                        }
+                    }
+                }
+            });
+
+            if (haveX || haveY) {
+                const Vec2 current = dragMod->getRect().getPos();
+                dragMod->setPos({ current.x + (haveX ? offsetX : 0.f), current.y + (haveY ? offsetY : 0.f) });
+
+                const d2d::Color guide(0.5f, 1.f, 1.f, 0.9f);
+                dc.brush->SetColor(guide.get());
+                if (haveX) dc.ctx->DrawLine({ lineX, 0.f }, { lineX, ss.y }, dc.brush, 1.f);
+                if (haveY) dc.ctx->DrawLine({ 0.f, lineY }, { ss.x, lineY }, dc.brush, 1.f);
             }
         }
     } else {

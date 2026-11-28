@@ -670,6 +670,32 @@ void Latite::initSettings() {
     }
 
     {
+        auto set = std::make_shared<Setting>("advancedConfigs", L"Advanced Configs",
+                                             L"Show the extra, rarely used settings modules offer.");
+        set->value = &this->advancedConfigs;
+        this->getSettings().addSetting(set);
+    }
+
+    {
+        auto set = std::make_shared<Setting>("seeHudsInMenu", L"See Huds in Menu",
+                                             L"Keep enabled HUD modules visible while the menu is open.");
+        set->value = &this->seeHudsInMenu;
+        set->defaultValue = BoolValue(true);
+        this->getSettings().addSetting(set);
+    }
+
+    {
+        auto set = std::make_shared<Setting>("hudResizeStep", L"HUD resize step",
+                                             L"Pixels the HUD editor's resize handle adds per step.");
+        set->value = &this->hudResizeStep;
+        set->min = FloatValue(1.f);
+        set->max = FloatValue(50.f);
+        set->interval = FloatValue(1.f);
+        set->defaultValue = FloatValue(10.f);
+        this->getSettings().addSetting(set);
+    }
+
+    {
         // Internal: remembers the last selected sidebar node and its scroll.
         auto set = std::make_shared<Setting>("lastNode", L"Last Node", L"<internal setting>");
         set->value = &this->lastNode;
@@ -1024,7 +1050,13 @@ void Latite::onKey(Event& evGeneric) {
 
 void Latite::onClick(Event& evGeneric) {
     auto& ev = reinterpret_cast<ClickEvent&>(evGeneric);
-    timings.onClick(ev.getMouseButton(), ev.isDown());
+
+    // Only combat clicks count: clicks on the menu, chat or an inventory move a
+    // free cursor and must not inflate CPS.
+    auto* client = SDK::ClientInstance::get();
+    if (client && client->minecraftGame && client->minecraftGame->isCursorGrabbed()) {
+        timings.onClick(ev.getMouseButton(), ev.isDown());
+    }
 }
 
 void Latite::onChar(Event& evGeneric) {

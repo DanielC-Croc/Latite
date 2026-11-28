@@ -1,0 +1,58 @@
+MAIN MODULE CREATION PLAN
+=========================
+
+Checkpoint rule
+---------------
+Commit the current client before starting a new feature, so a bad module can be
+bisected or reverted without losing the rest.
+
+
+WORK ORDER
+----------
+
+1. One "write path" module - Zoom or Toggle Sprint.
+   Everything already shipped only reads game state. These teach changing it:
+   input state or FOV. Zoom is the gentler one - hold a key, lerp FOV, release to
+   restore. A module that needs onEnable/onDisable and a held keybind covers the
+   other half of the module API and unlocks everything interactive later.
+
+2. Finish the read-only HUD suite (see the list below).
+   These are cheap now that the HUD scaffolding exists: copy the plate/colour/
+   bold pattern, add the data read. Keystrokes is the only one with new plumbing
+   (pressed-state per key).
+
+3. Per-server profiles.
+   Remember which config belongs to which server/Realm and switch on join, with a
+   toast in the client's plate style. This changes how people use the client, not
+   just what it draws. The module data model already has blockedOnServer, so the
+   concept is half-present. Legitimate, non-cheat, and differentiating.
+
+4. Command palette (Ctrl+K).
+   Fuzzy search, the node tree and the settings renderer already exist; this is
+   mostly wiring. Jump to any module or setting from anywhere. The single most
+   "premium" addition available.
+
+5. Something original.
+   Waypoints (per-world, dimension-aware) or session stats (distance, blocks,
+   deaths). Pure read-only work, almost nobody in this scene ships them.
+
+Avoid combat/ESP modules for now: crowded, anti-cheat-risky, and fragile across
+Bedrock updates. The legit-first direction is less crowded and the UI is already
+better than most of the competition.
+
+
+READ-ONLY MODULES (THE COMPLETE LIST FOR NOW)
+---------------------------------------------
+This is the full, closed list. Do not add other read-only modules until these
+are all done.
+
+  1. Armor HUD          - equipped armor pieces with durability.
+  2. Inventory HUD      - the player's inventory grid.
+  3. Shulker previewer  - hover a shulker box and see its contents.
+  4. Item tooltip       - hover an item to show durability and tags, Java-style.
+  5. Arrow counter      - arrows available, and which kind.
+  6. Totem counter      - totems of undying held/in inventory.
+  7. Potion counter     - active potion effects and remaining time.
+  8. Keystrokes         - WASD, jump, sneak and mouse buttons.
+
+Work through them easiest to hardest, one at a time, building after each.

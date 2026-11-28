@@ -263,6 +263,6 @@ private:
     // nothing to restore.
     bool resetSettingToDefault(class Setting& set);
 
-    void drawToggle(D2DUtil& dc, d2d::Rect const& rc, bool enabled, float hoverT);
+    void drawToggle(D2DUtil& dc, d2d::Rect const& rc, bool enabled, float hoverT, void const* owner);
     float drawModuleCard(D2DUtil& dc, Module* mod, d2d::Rect const& tile, Vec2 const& cursorPos);
 };

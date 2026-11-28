@@ -428,6 +428,9 @@ public:
     std::optional<std::function<void(Setting&)>> callback;
     std::optional<std::function<void(Setting&)>> userUpdateCallback;
     std::optional<std::function<void()>> action;
+    // Set by two-step actions: while it returns true the button draws its
+    // "click again to confirm" state.
+    std::function<bool()> armedCheck;
 
     void update() {
         if (callback) callback.value()(*this);

@@ -1,6 +1,7 @@
 #pragma once
 #include "Module.h"
 #include "util/DrawContext.h"
+#include <chrono>
 #include <nlohmann/json.hpp>
 
 class HUDModule : public Module {
@@ -12,9 +13,19 @@ public:
               Category category, int keybind = 0, bool resizable = true)
         : Module(name, displayName, description, category, keybind, true)
         , resizable(resizable) {
-        addSetting("pos", LocalizeString::get("client.hudmodule.props.pos.name"), L"<internal setting>", storedPos);
-        addSetting("snapX", LocalizeString::get("client.hudmodule.props.snapX.name"), L"<internal setting>", snappingX);
-        addSetting("snapY", LocalizeString::get("client.hudmodule.props.snapY.name"), L"<internal setting>", snappingY);
+        // Position and snapping are edited by dragging in the HUD editor, so they
+        // are persisted but never listed in the settings panel.
+        addSetting("pos", LocalizeString::get("client.hudmodule.props.pos.name"), L"<internal setting>", storedPos)
+            ->visible = false;
+        addSetting("snapX", LocalizeString::get("client.hudmodule.props.snapX.name"), L"<internal setting>", snappingX)
+            ->visible = false;
+        addSetting("snapY", LocalizeString::get("client.hudmodule.props.snapY.name"), L"<internal setting>", snappingY)
+            ->visible = false;
+
+        // Per-axis size multipliers set by dragging the HUD editor's resize
+        // handle. The Size setting stays a uniform master multiplier.
+        addSetting("sizeX", L"Size X", L"<internal setting>", sizeX)->visible = false;
+        addSetting("sizeY", L"Size Y", L"<internal setting>", sizeY)->visible = false;
 
         if (resizable)
             addSliderSetting("scale", LocalizeString::get("client.hudmodule.props.size.name"), L"", scale,
@@ -54,6 +65,10 @@ public:
     void setPos(Vec2 newPos) { rect.setPos(newPos); }
 
     [[nodiscard]] float getScale() { return std::get<FloatValue>(scale); }
+    [[nodiscard]] float getScaleX() { return getScale() * std::get<FloatValue>(sizeX); }
+    [[nodiscard]] float getScaleY() { return getScale() * std::get<FloatValue>(sizeY); }
+    void setSizeX(float f) { std::get<FloatValue>(sizeX) = std::clamp(f, 0.1f, 8.f); }
+    void setSizeY(float f) { std::get<FloatValue>(sizeY) = std::clamp(f, 0.1f, 8.f); }
     [[nodiscard]] d2d::Rect getRect();
     [[nodiscard]] d2d::Rect getRectNonScaled() { return rect; }
     [[nodiscard]] virtual bool forceMinecraftRenderer() override { return std::get<BoolValue>(forceMCRend); }
@@ -67,6 +82,8 @@ protected:
     d2d::Rect rect = {};
     ValueType storedPos = Vec2Value();
     ValueType scale = FloatValue(1.f);
+    ValueType sizeX = FloatValue(1.f);
+    ValueType sizeY = FloatValue(1.f);
     ValueType forceMCRend = BoolValue(false);
     bool resizable;
     bool active = true;
@@ -75,7 +92,15 @@ protected:
 public:
     [[nodiscard]] virtual bool isActive() { return active; }
     virtual void loadConfig(SettingGroup& resolvedGroup) override;
+    void addSyncThemeSetting();
 
     ValueType snappingX = SnapValue {};
     ValueType snappingY = SnapValue {};
+
+private:
+    void applyThemeToAll();
+    [[nodiscard]] bool isSyncArmed();
+
+    bool syncArmed = false;
+    std::chrono::steady_clock::time_point syncArmedAt {};
 };

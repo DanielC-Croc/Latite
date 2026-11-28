@@ -310,15 +310,20 @@ void ClickGUI::updateScrollbarDrag(Vec2 const& mouse) {
     float normalized = (thumbTop - scrollbarTrackRect.top) / availableTrack;
     scroll = std::clamp(normalized * scrollMax, 0.f, scrollMax);
 }
-void ClickGUI::drawToggle(D2DUtil& dc, d2d::Rect const& rc, bool enabled, float hoverT) {
+void ClickGUI::drawToggle(D2DUtil& dc, d2d::Rect const& rc, bool enabled, float hoverT, void const* owner) {
+    // Keyed by the toggle's owner, not the rect's address: every tile in a frame
+    // passes its rect through the same stack slot, so an address key made all
+    // toggles fight over one animation value and jitter.
+    const uintptr_t key = reinterpret_cast<uintptr_t>(owner);
+
     // Hover eases in and out per toggle so the state change reads as motion.
-    auto& anim = toggleHoverAnim[reinterpret_cast<uintptr_t>(&rc)];
+    auto& anim = toggleHoverAnim[key];
     anim = std::lerp(anim, hoverT, std::clamp(Latite::getRenderer().getDeltaTime() * style.motionSpeed / GuiTheme::easeHover, 0.f, 1.f));
     const d2d::Color track = enabled ? theme.accent : GuiTheme::Mix(theme.track, theme.hover, anim);
     dc.fillRoundedRectangle(rc, track, rc.getHeight() / 2.f);
 
     // The knob slides with the same easing instead of snapping.
-    auto& knob = toggleKnobAnim[reinterpret_cast<uintptr_t>(&rc)];
+    auto& knob = toggleKnobAnim[key];
     knob = std::lerp(knob, enabled ? 1.f : 0.f,
                      std::clamp(Latite::getRenderer().getDeltaTime() * style.motionSpeed / GuiTheme::easeHover, 0.f, 1.f));
 
@@ -622,7 +627,7 @@ float ClickGUI::drawModuleCard(D2DUtil& dc, Module* mod, d2d::Rect const& tile, 
                             DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 
     const bool toggleHovered = shouldSelect(toggleRect, cursorPos);
-    drawToggle(dc, toggleRect, mod->isEnabled(), toggleHovered ? 1.f : 0.f);
+    drawToggle(dc, toggleRect, mod->isEnabled(), toggleHovered ? 1.f : 0.f, mod);
 
     if (settingsBottom > settingsTop) {
         dc.ctx->DrawBitmap(auxiliaryBitmap.Get());
@@ -788,7 +793,7 @@ void ClickGUI::renderItems(D2DUtil& dc, GuiNode& node, d2d::Rect const& region, 
                     theme.mutedAt(GuiTheme::alphaTextDescription), FontSelection::PrimaryRegular, descSize,
                     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             }
-            drawToggle(dc, toggleRect, item.mod->isEnabled(), toggleHovered ? 1.f : 0.f);
+            drawToggle(dc, toggleRect, item.mod->isEnabled(), toggleHovered ? 1.f : 0.f, item.mod);
         } else {
             d2d::Rect buttonRect { tile.left + pad, tile.top + pad, tile.right - pad, tile.bottom - pad };
             dc.fillRoundedRectangle(buttonRect,
@@ -1049,6 +1054,12 @@ void ClickGUI::onRender(Event&) {
     const float height = rect.getHeight();
 
     if (const float blur = Latite::get().getMenuBlur(); blur > 0.f) dc.drawGaussianBlur(blur * calcAnim);
+
+    // Enabled HUD modules draw on top of the blurred backdrop but under the
+    // panel, so module settings can be tuned with live feedback.
+    if (Latite::get().shouldSeeHudsInMenu()) {
+        Latite::getScreenManager().get<HUDEditor>().renderInMenu();
+    }
 
     D2D1::Matrix3x2F oTransform;
     D2D1::Matrix3x2F currentMatr;
@@ -1676,7 +1687,8 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
 
         // The destructive reset needs a second click. While armed, the button
         // says so instead of acting like an ordinary button.
-        const bool armed = Latite::get().isRestoreDefaultsSetting(set) && Latite::get().isRestoreDefaultsArmed();
+        const bool armed = (set->armedCheck && set->armedCheck()) ||
+                           (Latite::get().isRestoreDefaultsSetting(set) && Latite::get().isRestoreDefaultsArmed());
         std::wstring label = set->getDisplayName();
         if (armed) label = L"Click again to confirm";
 

@@ -861,3 +861,221 @@ Changed
 
 Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
 Not verified in-game.
+=== Pass 23 - First module: FPS Counter + Advanced Configs (2026-11-28) ===
+User: push the finished UI, then build the first real module (FPS counter) with a
+plate toggle (opacity + colour), text colour, a bold toggle, an advanced
+"update speed", and plate options greyed out while the plate is off.
+
+Changed
+    src/client/feature/module/modules/hud/FPSCounter.h/.cpp (new)
+        - HUD module registered in ModuleManager, so it appears in the HUD page,
+          the HUD editor, keybinds, config saving and restore-defaults.
+        - Counts its own frames so "Update speed" (0.1-5 s) is the display refresh
+          interval; size comes from the standard HUD scale slider.
+        - Plate toggle with plate colour and opacity; both stay greyed out and
+          non-interactive while the plate is off (same pattern as the Minecraft
+          renderer option).
+        - Text colour and a Bold text toggle (real PrimaryBold weight).
+    src/client/Latite.h/.cpp
+        - New client setting "Advanced Configs" (off by default), saved with the
+          rest of the global settings.
+    src/client/feature/setting/Setting.cpp
+        - Setting conditions now fall back to the client settings group, so a
+          module can gate settings on a client-wide switch. Advanced options are
+          hidden unless the switch is on.
+    src/client/feature/module/HUDModule.h
+        - Position/snap settings are persisted but no longer listed in the module
+          settings panel (they are edited by dragging in the HUD editor).
+    src/client/feature/module/ModuleManager.cpp
+        - Registers FPSCounter.
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified in-game.
+=== Pass 24 - See Huds in Menu (2026-11-28) ===
+User: see enabled HUD modules while the menu is open, controlled by a client
+setting that is on by default.
+
+Changed
+    src/client/Latite.h/.cpp
+        - New client setting "See Huds in Menu" (seeHudsInMenu, default on).
+          Saved with the global settings and reset by Restore Default.
+    src/client/screen/screens/ClickGUI.cpp
+        - After the menu blurs the game backdrop, it asks the HUD editor to draw
+          the enabled HUD modules. Drawing at this point keeps the HUD sharp
+          (the blur is already painted) while the menu panel still covers it.
+    src/client/screen/screens/HUDEditor.h/.cpp
+        - New renderInMenu() entry point; renderModules() takes a forMenu flag
+          so the menu pass may draw without the cursor being grabbed.
+        - The normal overlay pass no longer draws the HUD while the menu is open,
+          so modules are never drawn twice or captured by the blur.
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified in-game.
+=== Pass 25 - Fix jittering module toggles (2026-11-28) ===
+User: the module on/off toggle visibly jitters around; the state itself works.
+
+Cause
+    drawToggle keyed its hover and knob animation in std::map<uintptr_t, float>
+    by the address of the rect parameter. Every tile in one frame passes its
+    toggle rect through the same stack slot, so all toggles shared a single
+    animation entry and lerped it toward different targets in the same frame.
+    Mixed on/off modules therefore made the knob jump around every frame.
+
+Changed
+    src/client/screen/screens/ClickGUI.h/.cpp
+        - drawToggle takes the owning Module* and keys both animations by that
+          pointer, so every toggle animates on its own and the hover state no
+          longer bleeds between tiles.
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified in-game.
+=== Pass 26 - Module 2: CPS Counter (2026-11-28) ===
+User: copy the FPS counter's format into a CPS counter with a left / both-clicks
+switch; left-only shows one figure, both shows "left | right".
+
+Changed
+    src/client/feature/module/modules/hud/CPSCounter.h/.cpp (new)
+        - HUD module using Timings' left and right click rates.
+        - "Show both clicks" off: "12 CPS". On: "12 | 7" (left | right).
+        - Same plate (colour + opacity, greyed out while the plate is off), text
+          colour and bold text as the FPS counter; standard HUD size setting.
+    src/client/feature/module/ModuleManager.cpp
+        - Registers CPSCounter.
+    src/client/Latite.cpp
+        - Click counting only runs while the cursor is grabbed, so clicking the
+          menu, chat or an inventory no longer inflates CPS.
+
+Build status: `out/build/run-build.bat` completed (exit 0) after Minecraft was
+closed; Latite.dll relinked (4,326,912 bytes). Not verified in-game.
+=== Pass 27 - HUD theme sync, module snapping, resize handles (2026-11-28) ===
+User: syncing theme between HUD modules, snapping HUD objects to each other, and
+an adjustable per-axis resize grip in the HUD editor.
+
+Changed
+    src/client/feature/module/HUDModule.h/.cpp
+        - "Sync theme to all HUDs" action at the bottom of every HUD module.
+          First click arms it for 6 s, second click copies every shared setting
+          (plate, colours, text, and things like update speed) to all other HUD
+          modules. Position, scale, keybind and the renderer backend are skipped.
+        - Per-axis size multipliers (sizeX/sizeY) persisted as internal settings;
+          getRect() and the HUD editor transform now use getScaleX()/getScaleY().
+    src/client/screen/screens/HUDEditor.h/.cpp
+        - Module-to-module snapping while dragging: edges and centres on both
+          axes, with cyan guide lines. Objects snap flush beside each other and
+          line up at equal heights.
+        - 13 px resize grip at each module's top-right. Hold and drag; the first
+          movement locks X or Y and each step changes the displayed size by the
+          configured step. Grip is highlighted while resizing.
+        - Resize gesture takes priority over dragging.
+    src/client/feature/setting/Setting.h, ClickGUI.cpp
+        - Generic armedCheck hook so any two-step action button can draw the
+          "Click again to confirm" state (used by sync theme and restore defaults).
+    src/client/Latite.h/.cpp
+        - New "HUD resize step" client setting, 1-50 px, default 10.
+    src/client/feature/module/modules/hud/FPSCounter.cpp, CPSCounter.cpp
+        - Add the sync action at the end of their settings.
+
+Build status: `out/build/run-build.bat` completed (exit 0) after ejecting the
+client; Latite.dll relinked (4,340,736 bytes). Not verified in-game.
+=== Pass 28 - Fix Y resize and stray editor label (2026-11-28) ===
+User: resize only changed width, never height; a blue text label sat over the
+counters in the HUD editor repeating their content.
+
+Cause
+    doResize locked to one axis on the first 3 px of movement. Grabbing the
+    13 px handle usually starts with a little horizontal travel, so the gesture
+    locked to X and vertical movement was ignored for the rest of the drag.
+    The blue text was HUDModule::renderPost drawing the module's display name in
+    cyan over the module in the editor.
+
+Changed
+    src/client/screen/screens/HUDEditor.h/.cpp
+        - Resize applies both axes independently from the grab point, quantised
+          to HUD resize step. Sideways changes width, vertical changes height,
+          diagonal changes both; jitter below half a step changes nothing.
+        - Removed the now-unused axis-lock state.
+    src/client/feature/module/HUDModule.cpp
+        - renderPost no longer draws the cyan display-name overlay; modules show
+          their own content, which already identifies them.
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked
+(4,339,712 bytes). Not verified in-game.
+=== Pass 29 - Bottom-right resize grip + Coordinates module (2026-11-28) ===
+User: move the resize grip to the bottom-right, then add a coordinates HUD.
+
+Changed
+    src/client/screen/screens/HUDEditor.cpp
+        - resizeHandleRect() now sits at the marquee's bottom-right corner, so a
+          vertical drag moves the bottom edge with the grip.
+    src/client/feature/module/modules/hud/Coordinates.h/.cpp (new)
+        - HUD module showing the local player's block position as
+          "X: 123  Y: 64  Z: -45" (floored to whole blocks), or "--" when no
+          player is loaded.
+        - Same plate (colour + opacity, greyed until plate is on), text colour,
+          bold text, HUD size and sync-theme action as the other counters.
+    src/client/feature/module/ModuleManager.cpp
+        - Registers Coordinates.
+
+Build status: `out/build/run-build.bat` completed (exit 0) after ejecting the
+client; Latite.dll relinked (4,348,416 bytes). Not verified in-game.
+=== Pass 30 - Coordinates Y fix + Ping module (2026-11-28) ===
+User: coordinates showed one block above the game's Y; then add a ping HUD.
+
+Changed
+    src/client/feature/module/modules/hud/Coordinates.cpp
+        - Y is now floor(feet Y) - 1 so it matches the block level the game
+          reports (standing on block 56 shows 56, not 57). X and Z unchanged.
+    src/client/feature/module/modules/hud/Ping.h/.cpp (new)
+        - HUD module fed by AveragePingEvent (the RakPeer average-ping hook).
+          Shows "123 ms", or "-- ms" until the game reports a value.
+        - Same plate (colour + opacity, greyed until plate is on), text colour,
+          bold text, HUD size and sync-theme action as the other HUDs.
+    src/client/feature/module/ModuleManager.cpp
+        - Registers Ping.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,354,048 bytes). Not verified in-game.
+=== Pass 31 - Ping from the live connection (2026-11-28) ===
+User: ping showed "-- ms" on servers and Realms.
+
+Cause
+    AveragePingEvent comes from the RakPeer::GetAveragePing hook, which the game
+    does not call during normal play, so the module never received a value.
+
+Changed
+    src/client/feature/module/modules/hud/Ping.h/.cpp
+        - Reads the live connection instead: walks
+          ClientInstance->packetSender->networkSystem->getConnections() and takes
+          NetworkPeer::getNetworkStatus().currentPing, falling back to
+          averagePing. Shows "-- ms" until a positive value exists.
+        - No event listener needed now; the value is sampled every frame.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked.
+Not verified in-game.
+=== Pass 32 - Module plan + Totem/Arrow counters (2026-11-28) ===
+User: write the module roadmap and begin the read-only module list easiest-first.
+
+Added
+    Main Module Creation Plan.txt
+        - The five-step roadmap (commit checkpoint, write-path module, read-only
+          suite, per-server profiles, command palette, original features; avoid
+          combat/ESP for now).
+        - The full read-only list, for now: armor HUD, inventory HUD, shulker
+          previewer, item tooltip, arrow counter, totem counter, potion counter,
+          keystrokes. No other read-only modules until these are done.
+    src/client/feature/module/modules/hud/TotemCounter.h/.cpp
+        - Counts items whose id contains "totem" across inventory slots 0-35.
+        - Plate, plate colour/opacity, text colour, bold, sync theme.
+    src/client/feature/module/modules/hud/ArrowCounter.h/.cpp
+        - Same, matching "arrow" (regular, tipped and spectral arrows).
+    src/client/feature/module/ModuleManager.cpp
+        - Registers both counters.
+
+Notes
+    - The SDK exposes no offhand accessor, so the offhand slot is not counted;
+      slots 0-35 match what the old ItemCounter scanned.
+    - No MobEffect SDK exists, so the potion counter will need reverse
+      engineering before it can be built.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,364,800 bytes). Not verified in-game.

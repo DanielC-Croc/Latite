@@ -3,14 +3,25 @@
 
 #include "client/event/events/KeyUpdateEvent.h"
 
-// Latite ships with no built-in modules. Register your own modules here, e.g.
-//   this->items.push_back(std::make_shared<MyModule>());
-// or from a plugin with Client.getModuleManager().registerModule(...).
-//
-// Everything else (ClickGUI listing, HUD editor, settings panels, keybinds and
-// config serialization) iterates this registry at runtime, so a module added
-// here automatically gets a UI entry and persistent settings.
+#include "modules/hud/CPSCounter.h"
+#include "modules/hud/Coordinates.h"
+#include "modules/hud/Ping.h"
+#include "modules/hud/TotemCounter.h"
+#include "modules/hud/ArrowCounter.h"
+#include "modules/hud/FPSCounter.h"
+
+// Built-in modules. Register new ones here: everything else (ClickGUI listing,
+// HUD editor, settings panels, keybinds and config serialization) iterates this
+// registry at runtime, so a module added below automatically gets a UI entry and
+// persistent settings.
 ModuleManager::ModuleManager() {
+    this->items.push_back(std::make_shared<FPSCounter>());
+    this->items.push_back(std::make_shared<CPSCounter>());
+    this->items.push_back(std::make_shared<Coordinates>());
+    this->items.push_back(std::make_shared<Ping>());
+    this->items.push_back(std::make_shared<TotemCounter>());
+    this->items.push_back(std::make_shared<ArrowCounter>());
+
     for (auto& mod : items) {
         mod->onInit();
     }
