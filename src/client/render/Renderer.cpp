@@ -1,4 +1,5 @@
 #include "pch.h"
+#include <dwrite_3.h>
 #include "Renderer.h"
 #include "client/event/Eventing.h"
 #include "client/event/events/RenderOverlayEvent.h"
@@ -504,6 +505,10 @@ void Renderer::createTextFormats() {
         format->SetFlowDirection(DWRITE_FLOW_DIRECTION_TOP_TO_BOTTOM);
     };
 
+    ThrowIfFailed(dWriteFactory->CreateTextFormat(fontFamily.c_str(), nullptr, DWRITE_FONT_WEIGHT_BOLD,
+                                                  DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, fontSize,
+                                                  locale.c_str(), this->primaryBold.GetAddressOf()));
+
     ThrowIfFailed(dWriteFactory->CreateTextFormat(fontFamily.c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL,
                                                   DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, fontSize,
                                                   locale.c_str(), this->primaryFont.GetAddressOf()));
@@ -528,15 +533,94 @@ void Renderer::createTextFormats() {
                                                   DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, fontSize,
                                                   locale.c_str(), this->secondaryLight.GetAddressOf()));
 
+    configureTextFormat(primaryBold);
     configureTextFormat(primaryFont);
     configureTextFormat(primarySemilight);
     configureTextFormat(primaryLight);
     configureTextFormat(secondaryFont);
     configureTextFormat(secondarySemilight);
     configureTextFormat(secondaryLight);
+
+    createBrandFont();
+    configureTextFormat(brandFont);
+}
+
+void Renderer::createBrandFont() {
+    brandFont = nullptr;
+    brandCollection = nullptr;
+
+    auto fallback = [&]() {
+        dWriteFactory->CreateTextFormat(fontFamily.c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                        DWRITE_FONT_STRETCH_NORMAL, 10.f, selectedTextLocale().c_str(),
+                                        brandFont.GetAddressOf());
+    };
+
+    // Any single font dropped into Assets/fonts is used for the wordmark.
+    std::filesystem::path fontPath;
+    std::error_code ec;
+    const auto fontsDir = util::GetLatitePath() / "Assets" / "fonts";
+    if (std::filesystem::exists(fontsDir, ec)) {
+        for (auto const& entry : std::filesystem::directory_iterator(fontsDir, ec)) {
+            auto ext = entry.path().extension().wstring();
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return static_cast<wchar_t>(towlower(c)); });
+            if (ext == L".ttf" || ext == L".otf") {
+                fontPath = entry.path();
+                break;
+            }
+        }
+    }
+
+    if (fontPath.empty()) {
+        fallback();
+        return;
+    }
+
+    ComPtr<IDWriteFactory3> factory3;
+    ComPtr<IDWriteFontFile> fontFile;
+    ComPtr<IDWriteFontSetBuilder> setBuilderBase;
+    ComPtr<IDWriteFontSetBuilder1> setBuilder;
+    ComPtr<IDWriteFontSet> fontSet;
+    ComPtr<IDWriteFontCollection1> collection;
+    ComPtr<IDWriteFontCollection> collectionBase;
+    ComPtr<IDWriteFontFamily> family;
+    ComPtr<IDWriteLocalizedStrings> familyNames;
+
+    if (FAILED(dWriteFactory.As(&factory3)) ||
+        FAILED(factory3->CreateFontFileReference(fontPath.c_str(), nullptr, fontFile.GetAddressOf())) ||
+        FAILED(factory3->CreateFontSetBuilder(setBuilderBase.GetAddressOf())) ||
+        FAILED(setBuilderBase.As(&setBuilder)) || FAILED(setBuilder->AddFontFile(fontFile.Get())) ||
+        FAILED(setBuilder->CreateFontSet(fontSet.GetAddressOf())) ||
+        FAILED(factory3->CreateFontCollectionFromFontSet(fontSet.Get(), collection.GetAddressOf())) ||
+        collection->GetFontFamilyCount() == 0 || FAILED(collection->GetFontFamily(0, family.GetAddressOf())) ||
+        FAILED(family->GetFamilyNames(familyNames.GetAddressOf()))) {
+        Logger::Warn("Could not load brand font from {}", fontPath.string());
+        fallback();
+        return;
+    }
+
+    UINT32 nameIndex = 0;
+    BOOL hasEnglish = FALSE;
+    familyNames->FindLocaleName(L"en-us", &nameIndex, &hasEnglish);
+    if (!hasEnglish) nameIndex = 0;
+
+    wchar_t familyName[128] = {};
+    if (FAILED(familyNames->GetString(nameIndex, familyName, 128)) ||
+        FAILED(collection.As(&collectionBase)) ||
+        FAILED(dWriteFactory->CreateTextFormat(familyName, collectionBase.Get(), DWRITE_FONT_WEIGHT_NORMAL,
+                                               DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 10.f,
+                                               selectedTextLocale().c_str(), brandFont.GetAddressOf()))) {
+        fallback();
+        return;
+    }
+
+    brandCollection = collectionBase;
+    Logger::Info("Loaded brand font {} ({})", util::WStrToStr(familyName), fontPath.string());
 }
 
 void Renderer::releaseTextFormats() {
+    brandFont = nullptr;
+    brandCollection = nullptr;
+    primaryBold = nullptr;
     primaryFont = nullptr;
     primaryLight = nullptr;
     primarySemilight = nullptr;

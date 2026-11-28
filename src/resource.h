@@ -25,6 +25,7 @@
 #define ICON_X 247
 #define ICON_LOGOWHITE 246
 #define ICON_DOCUMENT 245
+#define ICON_CALIBER 244
 
 #define JS_LATITEAPI 100
 

@@ -9,6 +9,7 @@
 #include "PlayerHooks.h"
 #include "client/event/events/MouseReleaseEvent.h"
 #include "client/screen/ScreenManager.h"
+#include "mc/common/entity/component/MoveInputComponent.h"
 #include "mc/common/client/game/GameCore.h"
 #include "mc/common/client/game/MouseDevice.h"
 
@@ -241,6 +242,25 @@ void GenericHooks::ClientInputUpdateSystemInternal_tickUpdateClientInput(uintptr
                                                                          uintptr_t a13, uintptr_t a14, uintptr_t a15,
                                                                          uintptr_t a16, uintptr_t a17, uintptr_t a18) {
     SDK::MoveInputComponent* hand = SDK::ClientInstance::get()->getLocalPlayer()->getMoveInputComponent();
+
+    // With a menu open, stand still: zero both the raw and processed input state
+    // and the movement fields. Done before and after the game's own input tick,
+    // so it holds whether the tick reads the keyboard or applies movement.
+    auto clearMovement = [&]() {
+        if (!hand) return;
+        if (!Latite::get().shouldMenuStopMovement()) return;
+        if (!Latite::get().getScreenManager().getActiveScreen().has_value()) return;
+
+        hand->inputState = {};
+        hand->rawInputState = {};
+
+        hand->move = Vec2(0.f, 0.f);
+        hand->jumping = false;
+        hand->sneaking = false;
+        hand->sprinting = false;
+        hand->wantUp = hand->wantDown = false;
+    };
+
     {
         PluginManager::Event ev { L"pre-move", {}, true };
 
@@ -254,9 +274,14 @@ void GenericHooks::ClientInputUpdateSystemInternal_tickUpdateClientInput(uintptr
         if (Eventing::get().dispatch(ev)) return;
     }
 
+    clearMovement();
+
     ClientInputUpdateSystem_tickBaseInputHook
         ->oFunc<decltype(&ClientInputUpdateSystemInternal_tickUpdateClientInput)>()(
             a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18);
+
+    clearMovement();
+
     {
         AfterMoveEvent ev { hand };
         Eventing::get().dispatch(ev);

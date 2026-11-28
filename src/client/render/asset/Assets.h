@@ -9,6 +9,7 @@ public:
     Assets(Assets&) = delete;
     Assets(Assets&&) = delete;
 
+    Asset caliberLogo;
     Asset latiteLogo;
     Asset searchIcon;
     Asset arrowIcon;

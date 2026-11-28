@@ -59,14 +59,15 @@ void Screen::setTooltip(std::optional<std::wstring> newTooltip) {
 
 void Screen::onClick(Event& evGeneric) {
     auto& ev = reinterpret_cast<ClickEvent&>(evGeneric);
-    if (ev.getMouseButton() > 0) {
-        if (ev.getMouseButton() < 4) {
-            if (isActive()) {
-                if (ev.isDown()) this->activeMouseButtons[ev.getMouseButton() - 1] = ev.isDown();
-                this->mouseButtons[ev.getMouseButton() - 1] = ev.isDown();
-            }
-            if (isActive()) ev.setCancelled(true);
+    // Button 1 = left, 2 = right, 4 = middle; everything else is ignored.
+    const int button = ev.getMouseButton();
+    const int slot = button == 2 ? 1 : (button == 4 ? 2 : (button == 1 ? 0 : -1));
+    if (slot >= 0) {
+        if (isActive()) {
+            if (ev.isDown()) this->activeMouseButtons[slot] = ev.isDown();
+            this->mouseButtons[slot] = ev.isDown();
         }
+        if (isActive()) ev.setCancelled(true);
     }
 }
 

@@ -6,29 +6,21 @@
 #include "util/Util.h"
 
 // Commands
-#include "commands/TestCommand.h"
 #include "commands/HelpCommand.h"
 #include "commands/EjectCommand.h"
 #include "commands/ToggleCommand.h"
 #include "commands/ScriptCommand.h"
 #include "commands/SetPrefixCommand.h"
 #include "commands/ConfigCommand.h"
-#include "commands/SignCommand.h"
 //
 
 CommandManager::CommandManager() {
-#if LATITE_DEBUG
-    this->items.push_back(std::make_shared<TestCommand>());
-#endif
     this->items.push_back(std::make_shared<HelpCommand>());
     this->items.push_back(std::make_shared<EjectCommand>());
     this->items.push_back(std::make_shared<ToggleCommand>());
     this->items.push_back(std::make_shared<ScriptCommand>());
     this->items.push_back(std::make_shared<SetPrefixCommand>());
     this->items.push_back(std::make_shared<ConfigCommand>());
-#if LATITE_DEBUG
-    this->items.push_back(std::make_shared<SignCommand>());
-#endif
 }
 
 void CommandManager::refreshLocalization() {

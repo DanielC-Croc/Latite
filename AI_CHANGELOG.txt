@@ -1,0 +1,863 @@
+================================================================================
+AI CHANGELOG
+================================================================================
+Format: Timestamp / Session Task -> Files -> Summary -> Build Status
+
+--------------------------------------------------------------------------------
+2026-11-27 / Session: "Core strip-down" (pass 1 - modules, module features)
+--------------------------------------------------------------------------------
+Task
+    Strip Latite down to a plain UI shell while keeping the Minecraft SDK
+    backend (src/mc/), the hook layer, the renderer, the event system, the
+    config/settings backend, the command framework and the Chakra scripting
+    API intact. No file inside src/mc/ was touched.
+
+Deleted - all built-in game modules (src/client/feature/module/modules/game/)
+    AutoGG.{h,cpp}                 HiveTranslate.{h,cpp}
+    BehindYou.{h,cpp}              KillNotification.{h,cpp}
+    CinematicCamera.{h,cpp}        TextHotkey.{h,cpp}
+    DynamicLight.{h,cpp}           ThirdPersonNametag.{h,cpp}
+    EnvironmentChanger.{h,cpp}     ToggleSprintSneak.{h,cpp}
+    Freelook.{h,cpp}               Waypoints.{h,cpp}
+    Gyro.{h,cpp}                   Zoom.{h,cpp}
+
+Deleted - all built-in HUD modules (src/client/feature/module/modules/hud/)
+    ArmorHUD.{h,cpp}               MovableBossbar.{h,cpp}
+    BowIndicator.{h,cpp}           MovableCoordinates.{h,cpp}
+    BreakIndicator.{h,cpp}         MovablePaperdoll.{h,cpp}
+    Chat.{h,cpp}                   MovableScoreboard.{h,cpp}
+    Clock.{h,cpp}                  PingDisplay.{h,cpp}
+    ComboCounter.{h,cpp}           ReachDisplay.{h,cpp}
+    CPSCounter.{h,cpp}             ServerDisplay.{h,cpp}
+    CustomCoordinates.{h,cpp}      SpeedDisplay.{h,cpp}
+    DirectionHud.{h,cpp}           TabList.{h,cpp}
+    FPSCounter.{h,cpp}             WAILA.{h,cpp}
+    FrameTimeDisplay.{h,cpp}       Minimap.h   (unused, already non-compiling)
+    GuiscaleChanger.{h,cpp}
+    HealthWarning.{h,cpp}
+    ItemCounter.{h,cpp}
+    Keystrokes.{h,cpp}
+
+Deleted - all built-in misc modules (src/client/feature/module/modules/misc/)
+    BlockGame.{h,cpp}              Nickname.{h,cpp}
+    CommandShortcuts.{h,cpp}       SkinStealer.{h,cpp}
+    DebugInfo.{h,cpp}              TestModule.{h,cpp}
+    DiscordPresence.{h,cpp}
+    ItemTweaks.{h,cpp}
+    JavaDrop.{h,cpp}
+
+Deleted - all built-in visual modules (src/client/feature/module/modules/visual/)
+    BlockOutline.{h,cpp}           HurtColor.{h,cpp}
+    ChunkBorders.{h,cpp}           MotionBlur.{h,cpp}
+    Fullbright.{h,cpp}             NewFile      (empty stray file)
+    Hitboxes.{h,cpp}
+
+Deleted - feature-specific support code (unused once the modules are gone)
+    src/client/screen/screens/SkinStealerScreen.{h,cpp}
+    src/client/screen/screens/GyroCalibrationScreen.{h,cpp}
+    src/client/input/gyro/GyroCalibration.{h,cpp}
+    src/client/input/gyro/GyroProcessor.{h,cpp}
+    src/client/input/gyro/WindowsGyroscope.{h,cpp}
+    src/client/misc/DiscordIpcClient.{h,cpp}
+    src/client/misc/PlayerHeadCache.{h,cpp}
+    src/client/feature/command/commands/WaypointCommand.h  (empty stub)
+    src/client/feature/command/commands/TestCommand.{h,cpp}
+    src/client/feature/command/commands/SignCommand.{h,cpp}
+
+Modified
+    src/client/feature/module/ModuleManager.cpp
+        Rewritten: removed every module include and registration. Registry
+        scaffolding, keybind dispatch, onInit loop and script-module support
+        kept. Documented where new modules get registered.
+    src/client/feature/module/ModuleManager.h
+        Removed TabList forward declaration, tabList member and
+        shouldHideModulesForTabList().
+    src/client/feature/module/Module.cpp
+        shouldListenToEvent() no longer consults the removed TabList state.
+    src/client/Latite.cpp
+        Removed Freelook/ServerDetection includes, setModuleBlocked(),
+        updateModuleBlocking(), its TickEvent listener registration, and the
+        module-blocking reset block inside onUpdate().
+    src/client/Latite.h
+        Removed updateModuleBlocking() and onTick() declarations.
+    src/client/screen/ScreenManager.h
+        Removed SkinStealerScreen and GyroCalibrationScreen from the includes
+        and the StaticManager screen list (ClickGUI and HUDEditor remain).
+    src/client/screen/screens/HUDEditor.cpp
+        Removed three shouldHideModulesForTabList() early-return guards.
+    src/client/feature/command/CommandManager.cpp
+        Removed TestCommand and SignCommand includes and registrations.
+
+Kept intentionally (backend / API surface)
+    src/mc/** (untouched), memory hooks, renderer + assets, event system,
+    manager/registry templates, settings + config serialization, localization,
+    notifications, keyboard/controller input, ClientMessageQueue, command
+    framework (help/config/eject/setprefix/script/toggle), Chakra plugin system,
+    assets/latiteapi.js, Module/HUDModule/TextModule base classes and the
+    JS module/screen/command bindings, ClickGUI + HUDEditor shells.
+
+Known leftover (not touched in this pass)
+    - assets/lang/*.json still contain translation keys for the removed modules.
+    - README.md still advertises "30+ mods".
+    - LatiteRewrite.vcxproj / .filters still list long-stale module paths
+      (they already pointed at a non-existent "impl/" folder).
+    - src/client/misc/ServerDetection.* is now unreferenced but compiles.
+
+Build status: PASSED (with user approval). out/build/x64-release/Latite.dll
+linked with exit code 0, zero errors.
+
+--------------------------------------------------------------------------------
+2026-11-27 / Session: "Core strip-down" (pass 2 - ClickGUI redesign)
+--------------------------------------------------------------------------------
+Task
+    Replace the top tab strip (All/Game/HUD/Plugins + cog/HUD/X buttons) with a
+    file-like sidebar hierarchy and per-category List/Grid/Compact layouts.
+
+Modified
+    src/client/screen/screens/ClickGUI.h
+        Rewritten. New private data model: GuiNode tree (Folder / ModuleGroup /
+        ConfigGroup / HudGroup), GuiItem, GuiLayout enum, per-node layout map,
+        expanded-node/module state, tree helpers. Removed the old tab enums,
+        ModuleLike (market-script tiles) and unused bitmaps.
+    src/client/screen/screens/ClickGUI.cpp
+        Rewritten around the new model:
+        - Sidebar tree rendered from the registry, with a rotating arrow on any
+          node that has children and click-to-collapse/expand.
+        - Roots: Modules (Game / HUD / Game HUD / Scripts), Config (Client),
+          HUD (HUD Elements + Open HUD Editor shortcut).
+        - Content area shows the selected leaf; search box filters it.
+        - Layout selector (List / Grid / Compact) at the top right of the
+          content area, per node.
+        - List = one full-width row per item; Grid = 3 per row; Compact = 5 per
+          row of small tiles. Expanding a tile promotes it to a full-width card
+          that grows vertically (compact tiles therefore expand both ways).
+        - Removed the settings cog, HUD-edit and close (X) buttons.
+        - drawSetting(), the color picker and the TextBox plumbing were kept
+          behaviourally identical.
+    src/client/Latite.h / Latite.cpp
+        Added a hidden, persisted global setting "guiLayouts" (serialized JSON
+        per category). The menu-key callback now retargets ClickGUI instead of
+        the HUD editor.
+    src/client/screen/screens/HUDEditor.cpp
+        HUD editor no longer owns the menu hotkey; it is opened from the HUD
+        category of the ClickGUI.
+
+Menu behaviour
+    The menu key (and Escape) toggles the ClickGUI closed, so the removed X
+    button is replaced by the same key that opens the menu.
+
+Build status: PASSED. out/build/x64-release/Latite.dll linked, exit code 0.
+Not verified: in-game visual check (needs Minecraft + injection).
+
+--------------------------------------------------------------------------------
+2026-11-27 / Session: "Core strip-down" (pass 3 - config cleanup + menu fixes)
+--------------------------------------------------------------------------------
+Task
+    Trim unnecessary client settings, fix narrow-window scaling, drop the Game
+    HUD subcategory and the Compact layout, show module descriptions instantly,
+    group/tie the renderer settings, and add a fuzzy search toggle.
+
+Modified
+    src/client/Latite.h / Latite.cpp
+        - Removed the "Minimal View Bob" setting, its BoolValue and the
+          BobMovementEvent listener/onBobView handler.
+        - Removed the "Menu Blur" toggle; getMenuBlur() now returns the plain
+          float intensity (0 = no blur), so the intensity slider alone controls
+          it (min lowered to 0).
+        - Removed RGB: rgbSpeed setting, rgbHue accumulator, getRGBHue() and the
+          per-frame hue update.
+        - Hid the "Language" setting (kept the localization machinery intact).
+        - Removed the "HUD font" (secondaryFont) setting; the underlying
+          TextValue and renderer path stay in place for a later rework.
+        - minecraftRenderer + textShadow now share group id "renderer";
+          textShadow uses Condition("minecraftRenderer") with
+          hideWhenUnmet = false so it is shown greyed out instead of hidden.
+        - Added hidden, persisted "fuzzySearch" setting + accessors.
+    src/client/feature/setting/Setting.h
+        Condition gained hideWhenUnmet (hide vs. disable) and Setting gained a
+        group id used to draw grouped settings inside one box.
+    src/client/feature/setting/Setting.cpp
+        ColorValue::getMainColor() no longer cycles hues (RGB branch removed).
+    src/client/screen/screens/ClickGUI.h / .cpp
+        - Window scaling: adaptedScale = min(w/1920, h/1080) and the menu rect is
+          clamped inside the screen with a margin, so narrow windowed Minecraft
+          no longer pushes the menu past the right edge.
+        - Compact layout removed (List/Grid only); layout selector is hidden for
+          Config, which always renders as a single column.
+        - "Game HUD" sidebar node removed; GAMEHUD modules map to the HUD node.
+        - Module tiles show their description instantly as small, dim second
+          line on hover instead of using a delayed tooltip.
+        - "Fuzzy" chip next to the search box toggles subsequence matching.
+        - Config settings render with disabled (unmet, hideWhenUnmet=false)
+          settings drawn dimmed and non-interactive; settings sharing a group id
+          get a single rounded box behind them (two-pass draw into the aux
+          bitmap). Disabled rows in module cards are dimmed the same way.
+        - Removed the RGB checkbox from the color picker.
+    assets/lang/en_US.json
+        "Blur Intensity" renamed to "BG Blur Intensity", description now notes
+        that 0 disables the blur.
+    src/client/screen/screens/HUDEditor.cpp
+        getMenuBlur() is a float now, so call sites compare against 0.f.
+
+Build status: PASSED (with user approval). out/build/x64-release/Latite.dll linked,
+exit code 0. A first pass left one new C4189 warning (unused `colVal` in
+ClickGUI.cpp after the RGB removal); it was removed and the rebuild linked
+cleanly.
+Not verified: in-game visual check (needs Minecraft + injection).
+
+--------------------------------------------------------------------------------
+2026-11-27 / Session: "Core strip-down" (pass 4 - Caliber branding + collapsible sidebar)
+--------------------------------------------------------------------------------
+Task
+    Rebrand the visible client name to "Caliber", replace the Latite logo with a
+    placeholder the user will redraw, move the logo+name out of the panel (faded,
+    above the HUD) so it no longer creates dead padding, and make the sidebar
+    collapsible.
+
+Modified
+    src/client/screen/screens/ClickGUI.cpp
+        - Removed the in-panel logo bitmap + "Latite" title row (and the
+          latiteLogo asset usage, offY/imgSize/logoRect metrics).
+        - Brand now renders above the panel at reduced opacity: a placeholder
+          rounded "CC" mark in the accent colour plus "Caliber" in PrimaryLight
+          at 42% white. The panel rect reserves a strip above itself for it, so
+          nothing overlaps and the panel keeps its rounded top edge.
+        - bodyTop now starts at the panel top + 4.5% height, reclaiming the old
+          header padding.
+        - Sidebar can be collapsed: a hamburger chip left of the search box
+          toggles it; collapsed, the content area spans the full panel width and
+          the tree is not drawn. Chip is accent tinted while open.
+    src/client/Latite.h / Latite.cpp
+        - Added hidden, persisted "sidebarOpen" setting (default true) with
+          getSidebarOpen()/setSidebarOpen(), mirroring the fuzzySearch pattern.
+    src/client/feature/command/Command.cpp
+        - Chat command prefix "[Latite]" -> "[Caliber]".
+    assets/lang/en_US.json
+        - Visible strings updated: intro welcome, detect-language description,
+          Discord presence description, tab-list description, eject description.
+
+Not changed (deliberately)
+    - Internal identifiers stay Latite: C++ namespace/classes, DLL/PDB name,
+      settings folder name, HTTP user agent, log lines, other locale files.
+      Renaming the DLL/namespace would touch the protected CMake architecture.
+    - The latiteLogo asset itself is still embedded and unused, ready to be
+      swapped for the real Caliber logo later.
+
+Build status: PASSED (with user approval). out/build/x64-release/Latite.dll linked,
+exit code 0. One error on the first attempt: the wide-string escape
+"\x202ACaliber" swallowed "Ca" as hex digits (C7744); the redundant bidi marks
+were dropped and the brand is drawn as plain L"Caliber".
+Not verified: in-game visual check (needs Minecraft + injection).
+
+=== Pass 5 - Caliber logo asset + larger brand (2026-11-27) ===
+User supplied the Caliber icon (237x563 portrait, RGBA) and asked for it to
+replace the placeholder "CC" chip, with the logo and name drawn larger.
+
+Added
+    assets/caliber.png
+        - Converted from the supplied WebP to PNG (WIC decodes PNG directly).
+    src/resource.h
+        - New resource id ICON_CALIBER 244.
+    LatiteRewrite.rc (UTF-16)
+        - ICON_CALIBER RCDATA "assets\caliber.png".
+    src/client/resource/InitResources.h
+        - LOAD_RESOURCE(caliber_png);
+
+Changed
+    src/client/render/asset/Assets.h / Assets.cpp
+        - New Asset caliberLogo, constructed from GET_RESOURCE(caliber_png) and
+          registered in allAssets so it loads/unloads with the renderer.
+    src/client/screen/screens/ClickGUI.cpp
+        - Brand block: placeholder rounded chip + "CC" text removed; the real
+          icon is drawn with DrawBitmap at 0.92 opacity, preserving the 237:563
+          aspect (sized by height).
+        - Brand text size 26 -> 34 * adaptedScale; brand gap 9 -> 11; name
+          opacity 0.42 -> 0.50; name vertically inset 16% to align optically
+          with the taller icon.
+        - Reserved strip above the panel raised from 34 to 72 * adaptedScale so
+          the taller brand does not overlap the panel.
+
+Not changed (deliberately)
+    - latiteLogo / logoWhite assets remain embedded but unused.
+    - Internal identifiers still say Latite.
+
+Build status: SOURCE COMPILES CLEAN. Link step failed with
+LNK1104 "cannot open file 'Latite.dll'" because Minecraft.Windows.exe
+(PID 20128) had the DLL loaded; this is a file lock, not a code error.
+Full link must be re-run after ejecting Caliber from the running game.
+Not verified: in-game visual check (needs Minecraft + injection).
+=== Pass 6 - Bullet brand + chat command suggestions (2026-11-27) ===
+User asked for the bullet icon to face right and sit to the right of the
+"Caliber" text, with a small cartoon trail behind it, plus a list of "."
+commands in chat like the vanilla "/" list.
+
+Added
+    tools/make_bullet.py
+        - One-off generator (Pillow) that rebuilds the brand bullet from the
+          user's own pixels: assets/caliber.png rotated clockwise (the drawing
+          points up, so clockwise = flying right), supersampled, on a black
+          background, with the original outline redrawn around the streaks.
+        - Cartoon motion trail behind the casing: three tapered olive streaks
+          (colours sampled from the icon) plus detached dashes, all with the
+          same thick dark outline so the style matches the icon.
+    assets/caliber_trail.png (844x237)
+    src/resource.h                      - ICON_CALIBERTRAIL 243.
+    LatiteRewrite.rc (UTF-16)           - ICON_CALIBERTRAIL RCDATA entry.
+    src/client/resource/InitResources.h - LOAD_RESOURCE(caliber_trail_png);
+    src/client/feature/command/ChatSuggestions.h / .cpp
+        - Listener on ScreenView::setupAndRender that shows commands above the
+          chat bar while the typed line starts with the command prefix and has
+          no space yet (so only the command word is being typed).
+        - Reads the chat line from the game's own text field under "hud_screen"
+          (chat_control_input -> text_edit_box), so it stays in sync with the
+          caret and needs no extra key handling.
+        - Prefix comes from CommandManager (currently "."), filtered by
+          starts_with, up to 6 rows growing upwards from the chat bar.
+
+Changed
+    src/client/render/asset/Assets.h / Assets.cpp
+        - New Asset caliberTrailLogo (registered in allAssets).
+    src/client/screen/screens/ClickGUI.cpp
+        - Brand is now "Caliber" text followed by the bullet. The name is
+          measured with getTextSize so the icon always sits right after it; the
+          icon keeps the 844:237 trail aspect and the previous brand height.
+    src/client/Latite.cpp
+        - ChatSuggestions constructed after ScreenManager and destroyed in
+          DllMain detach.
+
+Not changed (deliberately)
+    - assets/caliber.png stays embedded (caliberLogo) although the brand now
+      draws the trail version.
+    - The suggestion list is display-only; clicking a row does not fill the
+      chat bar yet.
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll
+relinked, assets/caliber_trail.png.o produced.
+Not verified: in-game look of the brand and the chat list (needs injection).
+=== Pass 7 - Wordmark inside a larger bullet, trail removed (2026-11-27) ===
+User: the separate faded text was barely visible and the trail looked bad.
+Redesign: drop the trail, keep the bullet facing right, make it bigger, and
+put a bold scratchy-cartoon "Caliber" inside the bullet itself.
+
+Added
+    assets/fonts/RubikMonoOne-Regular.ttf
+        - Rubik Mono One (SIL OFL 1.1), a heavy monospaced grotesque whose
+          slightly irregular strokes read scratchy but stay cartoon-bold.
+          Font source: https://github.com/google/fonts/tree/main/ofl/rubikmonoone
+    assets/fonts/OFL.txt
+        - The font's license text, shipped next to the font.
+    assets/caliber_raw.png
+        - The user's original icon, kept as the generator's input.
+
+Changed
+    assets/caliber.png
+        - Regenerated (587x261) by tools/make_bullet.py: original cartridge
+          rotated clockwise (flies right) on a small margin, "CALIBER" set in
+          Rubik Mono One at 86% of the casing width, cream fill with a dark
+          thick outline and a hard offset outline shadow for cartoon depth.
+    tools/make_bullet.py
+        - Rewritten for the new design (word inside the bullet, no trail).
+    src/client/screen/screens/ClickGUI.cpp
+        - Brand block: separate drawText removed; only the bitmap is drawn, at
+          60 * adaptedScale tall (was a 34px name + 53px icon), 0.62 opacity.
+    src/client/render/asset/Assets.h / Assets.cpp
+        - Removed caliberTrailLogo; caliberLogo is the only brand asset.
+
+Removed
+    assets/caliber_trail.png
+    src/resource.h                 - ICON_CALIBERTRAIL.
+    LatiteRewrite.rc               - ICON_CALIBERTRAIL RCDATA entry.
+    src/client/resource/InitResources.h - LOAD_RESOURCE(caliber_trail_png);.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll
+relinked (4.45 MB) with the regenerated assets/caliber.png.o. Warnings in the
+output are the pre-existing C4100 ones in src/client/script/class/classes.
+Not verified: in-game look (needs injection).
+=== Pass 8 - Brand reverted, chat list font fix (2026-11-27) ===
+User: the "." command list never appeared, and the wordmark-inside-the-bullet
+layout is not wanted. Revert the brand to the pass-5 layout and fix the list.
+
+Changed
+    assets/caliber.png
+        - Regenerated to the user's original portrait icon (237x563).
+    src/client/screen/screens/ClickGUI.cpp
+        - Brand block restored to the pass-5 form: portrait icon drawn at 0.92
+          opacity, 34 * adaptedScale "Caliber" text to its right at 0.50 alpha.
+    src/client/feature/command/ChatSuggestions.cpp
+        - Rows are drawn with the game's own bitmap font
+          (FontRepository::getMinecraftFont) instead of the D2D primary face,
+          which rendered far larger than the row height in Minecraft units.
+        - Text size raised to 0.8x the row height to match the chat bar.
+        - Falls back to the chat bar's usual spot above the hotbar if the text
+          control reports an empty rect, so a wrong control rect can no longer
+          place the list off screen.
+        - List widened to fit ".setprefix" etc.
+
+Removed
+    assets/caliber_raw.png (the icon is back at assets/caliber.png)
+    assets/fonts/ (Rubik Mono One and its OFL text: only used by the baked-in
+    wordmark, which is gone; nothing referenced it at runtime)
+
+Kept for reference
+    tools/make_bullet.py - writes the wordmark version if it is ever wanted
+    again; it re-fetches the font itself when missing.
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified: in-game appearance of the brand or the chat list.
+=== Pass 9 - Theme, spacing, motion, empty states, inline descriptions (2026-11-27) ===
+User asked for the whole UI polish list, and for hover descriptions to appear as
+greyed text under the hovered item instantly instead of a delayed floating
+tooltip on the cursor.
+
+Added
+    src/client/screen/screens/GuiTheme.h / .cpp
+        - Single source for panel/sidebar/card/dropdown/hover/outline/text/track
+          colours plus one spacing scale (6/10/16), radii, fixed control heights
+          and one text alpha ramp. Four presets: Slate, Graphite, Midnight,
+          Porcelain. Accent stays a separate colour from the client settings.
+    Theme setting
+        - src/client/Latite.h/.cpp: EnumData guiThemePresets, value guiTheme and
+          a visible "Theme" setting (persists like every other enum setting).
+        - Also stores lastNode / lastScroll as hidden settings.
+
+Changed
+    src/client/screen/screens/ClickGUI.cpp (largely rewritten)
+        - Panel: one soft multi-pass drop shadow + hairline outline instead of
+          the heavy 4px outside border.
+        - Spacing: sidebar rows, cards, toolbar, scrollbar, tree indentation and
+          gaps all use the shared scale in reference pixels * scale, so the
+          layout no longer changes proportions with window height.
+        - Fixed heights: toolbar 42, list tiles 52, grid tiles 64 (reference px).
+        - Sidebar: fixed width that slides out on collapse (animated) instead of
+          resizing its rows; selected node is an accent pill plus a 3px left bar.
+        - Accent restraint: accent is now only used for the selected row, focus
+          rings/caret and enabled toggles.
+        - Motion: toggles ease their hover state and slide their knob, panel
+          scale-in kept, scroll follows with a snappier lerp, sidebar slide.
+        - Empty states: "Nothing here yet" for empty groups, plus a muted line
+          and an "Open HUD Editor" button for the HUD group.
+        - Sticky header: the group label stays pinned under the toolbar once a
+          grid is scrolled.
+        - Persistence: selected node and scroll position are saved/restored.
+        - Keyboard: Up/Down walk the visible sidebar leaves, T toggles the
+          sidebar, Enter collapses expanded cards, Esc still closes.
+        - Settings rows: colours/radii/alphas come from the theme; the delayed
+          floating tooltip is gone. Hovering a row draws its description in
+          muted text directly under the row, immediately (rowHovered is set by
+          shouldSelect, contentBottom is recorded by each setting type).
+        - Module tiles show name + muted description line permanently.
+        - drawAlphaBar helper restored for the colour picker.
+        - Removed the now-unused colour-picker RGB-mode code (this fork has no
+          such setting) and the per-call accentColor local.
+
+Not changed (deliberately)
+    - Screen::setTooltip / the 500ms tooltip renderer still exist for other
+      screens, but ClickGUI no longer calls it.
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified: in-game look, theme switching, keyboard nav and the inline
+descriptions (needs injection).
+=== Pass 10 - Menu stops movement, right-click defaults, restore defaults (2026-11-27) ===
+User: opening the UI while moving/jumping kept the player moving. Wanted a
+"Menu stops movement" client setting (on by default). Also: right click a keybind
+to unbind it, right click any other setting button to restore its default, and a
+"Restore Default" client setting that needs confirmation and resets everything.
+
+Added
+    Client setting "Menu stops movement" (menuStopsMovement, BoolValue(true))
+        - src/client/Latite.h/.cpp, registered with defaultValue BoolValue(true).
+        - src/client/memory/hook/hooks/GeneralHooks.cpp: in the move-input hook,
+          when the setting is on and a client screen is active, clears the
+          MoveInputState movement/jump/sneak/sprint bits and analog vector, plus
+          MoveInputComponent move/jumping/sneaking/sprinting/wantUp/wantDown.
+    Client setting "Restore Default" (restoreDefaults, ActionValue)
+        - Latite::armRestoreDefaults() / cancelRestoreDefaults() /
+          restoreDefaults().
+        - First click arms it (chat notice, button turns red and reads "Click
+          again to confirm"); the arming lapses after 6 seconds. Second click
+          applies every client and module setting's defaultValue (action values
+          and settings without a matching recorded default are skipped), then
+          saves the config and reports the count.
+        - Latite::isRestoreDefaultsSetting(Setting*) exposure for the button.
+    assets/lang/en_US.json
+        - client.settings.menuStopsMovement.name/.desc
+        - client.ui.clickGui.rightClickDefault.name ("Right click to reset")
+
+Changed
+    src/client/screen/Screen.h/.cpp
+        - Mouse state now covers left, right and middle (3 slots) instead of
+          counting only buttons 1-3, so justClicked[1] means right click. Middle
+          click maps to slot 2.
+    src/client/screen/screens/ClickGUI.cpp
+        - New resetSettingToDefault(Setting&): restores defaultValue for bool,
+          text, color, enum, key, slider and action settings; skips action
+          values and settings without a matching recorded default (script
+          settings), so nothing is ever zeroed to an invalid value.
+        - Right click restores the default on every setting button; key rows keep
+          their existing unbind-on-right-click behaviour.
+        - Action buttons show a muted "Right click to reset" hint.
+        - Client settings now carry defaultValue where they had none
+          (snapLines true, accentColor default, theme 0).
+    src/client/Latite.h
+        - Arming timestamp for the confirmation.
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified: in-game stop-movement, right-click resets and the restore flow.
+=== Pass 11 - Theme setting removed, smoother descriptions, movement fix (2026-11-27) ===
+User: the Theme dropdown didn't work, so remove it. The inline description works
+but snaps stuttery padding; make it smooth and also show it when hovering the
+row's text rather than only its control. "Menu stops movement" did nothing.
+
+Changed
+    Removed the Theme setting
+        - src/client/Latite.cpp/.h: removed the visible "guiTheme" Enum setting,
+          its EnumData, the stored value and the get/setGuiThemePreset accessors.
+        - src/client/screen/screens/ClickGUI.cpp: theme now always applies preset
+          0 (Slate) with the accent colour; no preset tracking.
+        - GuiTheme itself stays as the single palette/spacing definition.
+    Inline description refinement
+        - src/client/screen/screens/ClickGUI.cpp drawSetting():
+          * Hover is now the whole row band (pos.x..pos.x+size, row top to
+            contentBottom) OR the control, so pointing at the label text shows
+            the description too.
+          * Per-setting reveal progress (ClickGUI::descAnim, keyed by Setting*)
+            eases 0->1 and 1->0 using Renderer::getDeltaTime(); the description's
+            reserved height, top offset and alpha all follow it, so the rows
+            below glide instead of jumping. Text is hidden below 0.06 progress to
+            avoid a half-drawn first frame.
+        - src/client/screen/screens/ClickGUI.h: added descAnim map.
+        - src/client/screen/screens/ClickGUI.cpp onDisable(): clears descAnim.
+
+    Menu stops movement (was a no-op)
+        - src/client/memory/hook/hooks/GeneralHooks.cpp,
+          ClientInputUpdateSystemInternal_tickUpdateClientInput: the clear used to
+          run before the game's input tick, which rebuilt the state from the
+          keyboard and overwrote it. Now a clearMovement() lambda zeroes the whole
+          MoveInputState for both inputState and rawInputState plus
+          move/jumping/sneaking/sprinting/wantUp/wantDown, and is called BEFORE
+          and AFTER the original tick. That covers both "tick reads raw input"
+          and "tick applies movement internally".
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified in-game: description easing, whole-row hover, movement freeze.
+=== Pass 12 - Bolder, glowing Caliber wordmark (2026-11-27) ===
+User: the "Caliber" text is hard to see; make it bold with a very subtle black
+glow/shadow so it stays readable on a bright background.
+
+Changed
+    src/client/screen/screens/ClickGUI.cpp (brand block in onRender)
+        - Text face switched from PrimaryLight to PrimaryRegular (the heaviest
+          face in the font set) at 0.72 alpha instead of 0.50.
+        - Faux bold: the word is drawn three times, offset by 0.55*scale
+          horizontally and 0.33*scale vertically, since no bold face exists.
+        - Halo: 8-direction black glow, two rings (1.1*scale at 0.22 alpha,
+          2.4*scale at 0.11 alpha) drawn behind the glyphs.
+        - Icon untouched.
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified in-game: exact weight/glow softness against a bright background.
+=== Pass 13 - Caliber wordmark on its own dark plate (2026-11-27) ===
+User: the halo/glow still looked wrong in daylight. Instead, put the brand in its
+own dedicated dark UI so it is always visible, with a rounded edge and only the
+outer part of that box faded slightly - not a huge shadow.
+
+Changed
+    src/client/screen/screens/ClickGUI.cpp (brand block in onRender)
+        - Removed the 8-direction black glow rings entirely.
+        - Icon + "Caliber" now sit on a dark rounded plate:
+          * plate spans from the panel's left edge to just past the text, sized
+            by the real text width (dc.getTextSize) plus 12*scale horizontal and
+            7*scale vertical padding;
+          * radius is 0.42 * plate height, so it reads as a soft pill;
+          * fill is rgb(14,15,19) at 0.76 alpha, so the brand is legible on any
+            background.
+        - Outer edge fade: three concentric rounded rects, each expanded by
+          1/3 of 3*scale beyond the plate at 0.16 alpha, then the main fill. The
+          fade band is only ~3px, so the box keeps a defined rounded shape and
+          does not look like a blurry shadow.
+        - Text is now 0.94 alpha (was 0.72) since it sits on the plate; faux bold
+          kept (three draws at 0.5*scale offsets). Icon opacity unchanged at 0.92.
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified in-game: plate size, feather softness, daylight legibility.
+=== Pass 14 - Brand plate: slight radius, more transparent (2026-11-27) ===
+User: the plate was too round and looked like a pill; use a slight rounding like
+the main UI. Also make it more transparent.
+
+Changed
+    src/client/screen/screens/ClickGUI.cpp (brand plate)
+        - Radius: 0.42 * plate height -> px(GuiTheme::cardRadius) (10 ref px),
+          matching the cards inside the menu instead of a pill.
+        - Fill alpha: 0.76 -> 0.48.
+        - Outer feather rings alpha: 0.16 -> 0.10 (still 3*scale wide).
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified in-game.
+=== Pass 15 - Brand tuning panel, letter spacing, darker plate (2026-11-27) ===
+User: wanted a way to edit the plate live instead of asking for each tweak; also
+wanted it a bit darker, and to test letter spacing ("C a l i b e r").
+
+Added
+    Live brand tuning panel (src/client/screen/screens/ClickGUI.h/.cpp)
+        - ClickGUI::BrandTuning struct: plateBrightness, plateAlpha,
+          plateWidthScale, letterSpacing, markGap.
+        - F2 while the menu is open toggles a small panel in the bottom-right of
+          the panel. Hover a row and use Left/Right to change it; Shift makes the
+          step ten times finer. F2 or Escape closes it.
+        - Values apply immediately every frame and are saved to
+          Caliber/brand.json on each change, loaded in onEnable(), so tuned
+          values survive a restart. A missing/corrupt file falls back to the
+          defaults in the struct.
+        - External changes to brand.json are not hot-reloaded; reopen the menu.
+
+Changed
+    src/client/screen/screens/ClickGUI.cpp (brand block)
+        - The wordmark is drawn glyph by glyph ("C","a","l","i","b","e","r") so
+          the tracking can be set: letterSpacing reference px (default 4) is
+          added between each pair. Faux bold still draws the whole run three
+          times.
+        - Plate width now derives from the measured word width (letters +
+          tracking) plus padX * plateWidthScale.
+        - Plate darkness: fill base lowered to 0.02 (near black, slight blue
+          lift) and alpha to 0.64, so it is a touch darker than before.
+        - Feather ring alpha is now plateAlpha * 0.2 instead of a fixed value.
+        - Icon gap uses markGap (reference px, default 11).
+        - Both X and Y faux-bold offsets are kept (0.5*scale, and 0.3*scale
+          vertically).
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified in-game: panel layout, arrow-key tuning, letter spacing look.
+=== Pass 16 - Brand tuning: plate height and plate position (2026-11-27) ===
+User: liked the live tuning panel, wanted plate height plus plate X and Y offsets
+to position the plate.
+
+Changed
+    src/client/screen/screens/ClickGUI.h (BrandTuning)
+        - Added plateHeightScale (default 1.0), plateOffsetX, plateOffsetY
+          (reference px, default 0).
+    src/client/screen/screens/ClickGUI.cpp
+        - Brand block: platePadY = padY * plateHeightScale, used for the plate's
+          top/bottom padding. The X/Y offsets translate the whole brand cluster
+          (plate, icon and wordmark together) so the box never comes off its
+          contents.
+        - Tuning panel rows are now: plate darkness, opacity, width, height,
+          offset X, offset Y, letter spacing, icon gap.
+        - Arrow steps: height 0.02, offsets 1 reference px (0.1 with Shift),
+          clamped to +-600 X and +-400 Y.
+        - brand.json gains plateHeightScale, plateOffsetX, plateOffsetY (loaded
+          on menu open, saved on every change).
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified in-game.
+=== Pass 17 - Brand scale + custom brand font (LIGHTON) (2026-11-27) ===
+User: add a scale value that resizes the whole plate including text and logo, and
+use the LIGHTON font from fontspace for the wordmark (or explain how to add one).
+
+Added
+    Custom brand font support (src/client/render/Renderer.h/.cpp)
+        - New Renderer::FontSelection::Brand. getTextFormat returns the custom
+          format when available, otherwise the primary format, so requesting it
+          is always safe.
+        - Renderer::createBrandFont(): picks the first .ttf/.otf in
+          %LOCALAPPDATA%/Latite/Assets/fonts, loads it through
+          IDWriteFactory3 + IDWriteFontSetBuilder1 (a private font collection,
+          no installation needed), reads its family name from the name table and
+          creates brandFont from it. Any failure logs a warning and falls back to
+          the normal UI family.
+        - Called at the end of createTextFormats(); released in
+          releaseTextFormats().
+    Brand scale (src/client/screen/screens/ClickGUI.h/.cpp)
+        - BrandTuning::scale (default 1.0). Multiplies glyph size, icon height,
+          plate padding, mark gap, letter spacing and the faux-bold offset, so
+          the whole brand scales as one piece. Tunable row "Scale", step 0.02,
+          range 0.2..4.0, persisted in brand.json.
+        - Tuning panel rows are now: darkness, opacity, width, height, offset X,
+          offset Y, scale, letter spacing, icon gap.
+
+    LIGHTON installed for the wordmark
+        - Downloaded fontspace family 1yy18 (Pinisiart "LIGHTON"), extracted
+          Lighton-2vPJv.ttf and copied it to
+          %LOCALAPPDATA%/Latite/Assets/fonts/Lighton.ttf.
+        - License in the package: "Shareware, Non-Commercial" - personal use
+          only, commercial use needs a licence from the designer. It is NOT
+          committed to the repo, only placed in the local runtime assets folder.
+
+Changed
+    src/client/screen/screens/ClickGUI.cpp (brand block)
+        - Glyph measurement and drawing use FontSelection::Brand.
+        - Everything else multiplied by brandScale.
+
+Build status: `out/build/run-build.bat` completed (exit 0) after the
+IDWriteFontSetBuilder1 fix, Latite.dll relinked.
+Not verified in-game: font actually resolving (check the log line "Loaded brand
+font LIGHTON"), brand scale feel. Dropping a different font in the folder needs a
+game/renderer restart.
+=== Pass 18 - Config -> Menu appearance pages (2026-11-27) ===
+User: add a "Menu" subcategory under Config with sub-pages for the plate, colours,
+shapes etc., including the brand tuning, so the UI style can be experimented with
+from the settings instead of code.
+
+Added
+    src/client/screen/screens/MenuOptions.h/.cpp
+        - MenuOptions struct: 31 real settings (Bool/Float/Color) grouped into
+          "Menu Brand", "Menu Plate", "Menu Colours", "Menu Shapes",
+          "Menu Typography", "Menu Motion", "Menu Layout", each a SettingGroup.
+        - Defaults mirror the current Slate look, so nothing changes until edited.
+    src/client/Latite.h
+        - public MenuOptions menu; (moved to the public section for access).
+    src/client/config/ConfigManager.cpp
+        - save() writes the menu groups alongside the client and module groups.
+        - applyGlobalConfig() applies matching menu groups after the client
+          group, type-checked so a stale config cannot corrupt a value.
+    src/client/screen/screens/ClickGUI.h/.cpp
+        - NodeKind::SettingGroup + GuiNode::settingGroup. buildTree() adds
+          config -> menu -> Brand / Plate / Colours / Shapes / Typography /
+          Motion / Layout. Folders expand like the other sidebar nodes.
+        - itemsFor() lists a menu page's settings; renderConfigItems() now takes
+          the owning SettingGroup so conditions and group boxes work per page.
+        - MenuStyle snapshot + refreshStyle() reads the settings once per frame;
+          titleCase() applies the uppercase setting to sidebar/sticky titles.
+
+    Settings and what they drive
+        Brand: show brand, show icon, use brand font, brand scale, letter
+          spacing, icon gap, offset X/Y, text opacity.
+        Plate: show plate, colour (alpha = opacity), width, height, corner
+          radius, edge fade.
+        Colours: panel, sidebar, card, outline, text, muted text (used as the
+          base for every muted alpha ramp, so the default look is unchanged).
+        Shapes: panel / card / control corner radii.
+        Typography: text scale, uppercase titles, show descriptions.
+        Motion: motion speed multiplier for every ease, animate opening.
+        Layout: sidebar width %, density multiplier for tiles and sidebar rows.
+
+    Wiring
+        - Panel/card/control radii come from the shape settings.
+        - Brand block reads the brand/plate settings; plate is optional and uses
+          the chosen colour for both the fill and its feathered edge.
+        - theme colours are overridden from the Menu Colours page after the preset
+          palette is applied.
+        - Sidebar width, sidebar row height, tile heights, settings text size,
+          header text size, description visibility, uppercase titles and every
+          animation dt use the corresponding setting.
+        - "Restore Default" (Config -> Client) now also resets the menu pages.
+
+Removed
+    - The F2 brand tuning panel, its BrandTuning struct, the arrow-key handling
+      and the Caliber/brand.json file: the same values are now Config -> Menu ->
+      Brand, saved with the config like every other setting. A stale brand.json
+      in LocalAppData is deleted.
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified in-game: sidebar nesting, each page's sliders/colour pickers, and
+that edits apply and persist after closing the menu.
+=== Pass 19 - Fix the grouped "renderer" plate + label (2026-11-27) ===
+User: the plate around "Use Minecraft Renderer"/"Minecraft Text Shadows" looked off:
+unpadded, not matching the theme, generally wrong. Also wanted the label to say
+"*not recommended".
+
+Changed
+    src/client/screen/screens/ClickGUI.cpp (renderConfigItems)
+        - Group plates are now aligned to the settings column instead of
+          overhanging it by 10px on each side (which made them look clipped by
+          the panel edge).
+        - Rows that belong to a setting group are inset by spaceSm inside the
+          plate, so the plate's horizontal padding is real content padding rather
+          than extra width outside the column.
+        - Plate fill is the theme card colour at 65% of its own alpha (so it stays
+          a subtle panel-consistent tint instead of a brighter block), with the
+          theme outline hairline and the configured card radius.
+        - Vertical padding is spaceXs above and below the run; single-row groups
+          now get a plate too, so the treatment is consistent.
+    assets/lang/en_US.json
+        - client.settings.minecraftRenderer.name -> "Use Minecraft Renderer *not recommended"
+        - desc now adds "Not recommended - the normal renderer works fine."
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified in-game: exact padding and how the label fits its column.
+=== Pass 20 - Hierarchy weights, expand/collapse motion, gliding selection (2026-11-27) ===
+User: the sidebar hierarchy looked flat. Wanted bold top-level categories, normal
+sub-categories, a thin third level, plus animated expand/collapse and a selection
+highlight that glides between tabs.
+
+Added
+    src/client/render/Renderer.h/.cpp
+        - FontSelection::PrimaryBold backed by a real DWRITE_FONT_WEIGHT_BOLD
+          format of the UI family (not a faux-bold pass). Falls back to the
+          regular format if it could not be created.
+    src/client/screen/screens/ClickGUI.h/.cpp
+        - subtreeHeight(): total height of a node's children, used by the
+          expand/collapse animation.
+        - nodeExpandAnim map: per-node 0..1 progress, eased with the menu motion
+          speed setting.
+        - updateSelectionAnim()/drawSelectionIndicator(): one shared accent pill
+          whose position, width and height ease toward the selected row, so the
+          highlight travels across the hierarchy instead of jumping. It is drawn
+          once before the rows, so labels always stay on top. Reset on open.
+        - contentAnim: switching nodes slides the content region in from the side
+          (14 reference px) instead of cutting. Reset in selectNode(), eased each
+          frame, applied as a transform around renderItems only.
+
+Changed
+    renderTreeNode()
+        - Typography by depth: depth 0 (Modules/Config/HUD) uses PrimaryBold at
+          0.95 alpha; depth 1 (Game/HUD/Client/Menu/...) keeps PrimaryRegular at
+          0.74; depth 2+ (Brand, Plate, Colours, ...) uses PrimaryLight at 0.60
+          and 0.97 size, so the third level is visibly the lightest.
+        - Selected rows no longer draw their own background; the animated pill
+          replaces it (hover fill unchanged, and suppressed on the selected row).
+        - Children are always laid out, with the block clipped to
+          blockHeight * progress and offset by the remaining amount, so expanding
+          slides them down from under the parent and collapsing slides them up.
+        - y advance uses the animated block height, so the rest of the tree moves
+          smoothly rather than snapping.
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified in-game: bold rendering, the collapse clip, and whether the pill
+glide speed feels right at the current motion setting.
+=== Pass 21 - Collapsed spacing + collapse redirect (2026-11-27) ===
+User: collapsed folders still reserved a large gap (Menu collapsed left a hole
+before HUD), and collapsing the category you are inside should move you to
+another open page, falling back to the top of Modules when nothing is open.
+
+Fixed
+    src/client/screen/screens/ClickGUI.cpp (subtreeHeight)
+        - Height was static: a parent measured its full nested subtree even when a
+          child folder was collapsed, so the parent's own y advance kept reserving
+          that child's space. It now returns the *effective* child block height,
+          multiplying each nested child's block by that child's live expand
+          progress (collapsed = 0). Nested collapsed folders no longer leave any
+          gap, and the space collapses with the animation.
+        - renderTreeNode: blockHeight = subtreeHeight(node) directly (no longer
+          subtracting the node's own row), clip height / child offset / y advance
+          all use the same effective value.
+
+Added
+    Collapsing the folder that contains the selection:
+        - nodeContains(): is the selected id inside this node.
+        - firstVisibleLeaf(): first leaf reachable through expanded folders.
+        - redirectAfterCollapse(): if the collapsed node contains the current
+          selection, select the first visible page instead. When every folder is
+          collapsed, it expands "modules" and selects "modules.game" (the top of
+          the modules category).
+        - Called from the folder click handler right after the node is collapsed
+          and the flat node list is rebuilt, so keyboard navigation stays valid.
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified in-game: nested collapse spacing and the redirect path.
+=== Pass 22 - Global List/Grid layout (2026-11-27) ===
+User: the List/Grid switch was per page; it should be one global setting.
+
+Changed
+    src/client/screen/screens/ClickGUI.h/.cpp
+        - Replaced the per-node layouts map with a single globalLayout
+          (default Grid).
+        - layoutFor()/setLayout() keep their signatures but read/write the global
+          value, so every page follows the switch.
+        - saveLayouts() stores {"layout": n}; loadLayouts() reads that key and
+          ignores the old per-page map, so existing configs land on a single
+          layout instead of keeping stale per-page choices.
+        - The List/Grid selector is only drawn on module and HUD pages, where it
+          actually changes something (settings pages are always a column).
+
+Build status: `out/build/run-build.bat` completed (exit 0), Latite.dll relinked.
+Not verified in-game.

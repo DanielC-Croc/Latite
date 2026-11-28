@@ -1,0 +1,95 @@
+================================================================================
+AI DEVELOPMENT PRECAUTIONS & SAFETY RULES (LATITE CLIENT FORK)
+================================================================================
+READ THIS FILE FIRST BEFORE MAKING ANY EDITS, RUNNING COMMANDS, OR BUILDING.
+
+--------------------------------------------------------------------------------
+1. GIT & VERSION CONTROL RULES
+--------------------------------------------------------------------------------
+- NEVER run `git push` automatically. Only push to GitHub when manually instructed by the user.
+- NEVER run `git commit` if the build fails, if compiler errors exist, or if the DLL has not been verified to compile cleanly.
+- ALWAYS ensure a clean working checkpoint (`git commit`) exists BEFORE starting a major multi-file refactor or UI overhaul.
+- If edits break the build beyond quick repair, DO NOT commit broken files. Immediately restore the last working checkpoint using:
+    git reset --hard HEAD
+    git clean -fd
+- Only run `git reset --hard HEAD~1` if a broken state was accidentally committed and the user approves rolling back that commit.
+
+--------------------------------------------------------------------------------
+2. MANDATORY CHANGE LOGGING
+--------------------------------------------------------------------------------
+- ALWAYS maintain a running log file named `AI_CHANGELOG.txt` in the root folder (`C:\dev\Latite\AI_CHANGELOG.txt`).
+- Before or immediately after editing, creating, renaming, or deleting ANY file, append an entry to `AI_CHANGELOG.txt` containing:
+    1. Timestamp / Session Task
+    2. Exact file path(s) modified, created, or deleted
+    3. Brief summary of what changed and why
+    4. Build status (`PASSED` or `FAILED`)
+- Keep this log accurate so the user can inspect every touched file if an incident or crash occurs.
+
+--------------------------------------------------------------------------------
+3. ARCHITECTURE & CODING PHILOSOPHY (DATA-DRIVEN & MODULAR)
+--------------------------------------------------------------------------------
+- Follow strict data-driven, modular, and self-registering design patterns
+  across the entire codebase. Avoid hardcoding lists, giant switch/if-else
+  chains, or monolithic strings.
+- Self-Registration Pattern:
+  * Commands, modules, settings, HUD elements, and UI tabs must self-register
+    into a central registry/manager with their own metadata (name, description,
+    usage/syntax, category, default values, and callbacks).
+  * Core systems (such as `.help`, ClickGUI module lists, settings panels, and
+    config serialization) must dynamically iterate over those registries at
+    runtime rather than hardcoding entries. Adding a new feature must NEVER
+    require editing `.help` strings or central UI lists manually.
+- Single Source of Truth:
+  * Define constants, metadata, colors, layout metrics, and defaults once in a
+    dedicated header, registry, or theme structâ€”never duplicate magic numbers
+    or hardcoded strings across multiple files.
+- Decoupled & Extensible:
+  * Keep feature logic (modules/commands), UI rendering, and Minecraft SDK/memory
+    hooks cleanly separated so UI redesigns do not break game hooks, and new
+    modules automatically inherit UI controls and config saving.
+- Match Existing C++23 & Latite Conventions:
+  * Follow the existing C++23 style, smart pointers, naming conventions, and
+    `clang-format` rules already used in `src/`.
+
+--------------------------------------------------------------------------------
+4. PROTECTED BACKEND & OFFSETS (DO NOT BREAK)
+--------------------------------------------------------------------------------
+- DO NOT delete, rewrite, or guess signatures/structs inside `src/mc/` (Minecraft Bedrock SDK structures, memory layouts, and `static_assert` size checks).
+and if you attempt to do so. ALWAYS get permission from the user and give a detailed explanation as to why you need to do this.
+
+- DO NOT alter core hooking mechanisms (MinHook detours, pattern scanning, or DLL entry initialization) unless specifically asked and verified.
+and if you attempt to do so. ALWAYS get permission from the user and give a detailed explanation as to why you need to do this.
+
+- DO NOT modify `CMakePresets.json` or `CMakeLists.txt` build architecture away from `x64-release` (64-bit MSVC + MinGW `ld.exe` asset embedding).
+and if you attempt to do so. ALWAYS get permission from the user and give a detailed explanation as to why you need to do this.
+
+- Focus customizations on UI/rendering layers, `assets/`, new modules, and JavaScript/TypeScript scripting bindings.
+
+--------------------------------------------------------------------------------
+5. BUILD & VERIFICATION PROTOCOL
+--------------------------------------------------------------------------------
+- Make small, incremental changes rather than rewriting dozens of files at once. this keeps it easy to debug and maintain
+- After every logical change or new feature, compile the project using the x64 environment:
+    cmake --build out/build/x64-release
+- Verify the build produces zero errors (`out/build/x64-release/Latite.dll`) before moving on to the next task.
+IF there are errors you cannot resolve, give the user a detailed explanation of them to see if manual-fix is an option.
+- Never assume code works without running the CMake build check.
+
+--------------------------------------------------------------------------------
+6. INCIDENT & EMERGENCY RECOVERY CHECKLIST
+--------------------------------------------------------------------------------
+If the build fails repeatedly, CMake cache corrupts, or the DLL crashes on injection:
+  Step 1: Stop making further edits immediately.
+  Step 2: Check `AI_CHANGELOG.txt` or run `git status` / `git diff` to see all modified files.
+  Step 3: Revert all uncommitted changes back to the last working commit:
+            git reset --hard HEAD
+            git clean -fd
+  Step 4: If the CMake build cache (`out/`) itself is corrupted (e.g., x86/x64 mismatch), delete `out/` and reconfigure in an x64 Native Tools terminal:
+            rmdir /s /q out
+            cmake --preset x64-release
+            cmake --build out/build/x64-release
+  Step 5: Confirm the clean baseline compiles (`Latite.dll`) before attempting the feature again with a simpler approach.
+================================================================================
+
+ALWAYS, and i mean ALWAYS get user approval before running any commands. even if you completely break the entire folder, tell the user it is broken and ask for approval
+to run the corresponding commands.

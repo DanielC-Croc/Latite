@@ -4,6 +4,7 @@
 // Renderer Assets
 LOAD_RESOURCE(arrow_png);
 LOAD_RESOURCE(arrow_back_png);
+LOAD_RESOURCE(caliber_png);
 LOAD_RESOURCE(checkmark_png);
 LOAD_RESOURCE(cog_png);
 LOAD_RESOURCE(document_png);

@@ -59,6 +59,7 @@ protected:
     HCURSOR hand;
     HCURSOR ibeam;
     virtual void close();
+    // Left, right (secondary) and middle.
     std::array<bool, 3> mouseButtons = {};
     std::array<bool, 3> activeMouseButtons = {};
     std::array<bool, 3> justClicked = {};

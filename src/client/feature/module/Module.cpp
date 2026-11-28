@@ -1,12 +1,8 @@
 #include "pch.h"
 #include "Module.h"
 
-#include "client/event/events/RenderLayerEvent.h"
-#include "client/event/events/RenderOverlayEvent.h"
-
-bool Module::shouldListenToEvent(uint32_t eventHash) {
-    const bool isRenderEvent = eventHash == RenderLayerEvent::hash || eventHash == RenderOverlayEvent::hash;
-    return !isRenderEvent || shouldRenderWithTabList() || !Latite::getModuleManager().shouldHideModulesForTabList();
+bool Module::shouldListenToEvent(uint32_t) {
+    return true;
 }
 
 void Module::loadConfig(SettingGroup& resolvedGroup) {

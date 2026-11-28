@@ -11,6 +11,7 @@
 #include "misc/NameTagCache.h"
 #include "localization/LocalizeData.h"
 #include "input/ControllerInput.h"
+#include "screen/screens/MenuOptions.h"
 
 namespace ui {
     class TextBox;
@@ -102,7 +103,7 @@ public:
     HINSTANCE dllInst = NULL;
     std::string gameVersion;
 
-    std::optional<float> getMenuBlur();
+    [[nodiscard]] float getMenuBlur();
 
     void addTextBox(TextBox* box) { textBoxes.push_back(box); }
 
@@ -151,7 +152,24 @@ public:
 
     void loadLanguageConfig(std::shared_ptr<Setting> languageSetting);
     void loadConfig(class SettingGroup& resolvedGroup);
-    float getRGBHue() const { return rgbHue; }
+    [[nodiscard]] std::wstring getGuiLayouts() { return std::get<TextValue>(guiLayouts).str; }
+    void setGuiLayouts(std::wstring const& value) { std::get<TextValue>(guiLayouts).str = value; }
+
+    [[nodiscard]] bool getFuzzySearch() { return std::get<BoolValue>(fuzzySearch); }
+    void setFuzzySearch(bool value) { std::get<BoolValue>(fuzzySearch) = value; }
+
+    [[nodiscard]] bool getSidebarOpen() { return std::get<BoolValue>(sidebarOpen); }
+    void setSidebarOpen(bool value) { std::get<BoolValue>(sidebarOpen) = value; }
+
+    [[nodiscard]] std::wstring getLastNode() { return std::get<TextValue>(lastNode).str; }
+    void setLastNode(std::wstring const& value) { std::get<TextValue>(lastNode).str = value; }
+
+    [[nodiscard]] float getLastScroll() { return std::get<FloatValue>(lastScroll); }
+    void setLastScroll(float value) { std::get<FloatValue>(lastScroll) = value; }
+
+    // Menu stops movement: while a menu owns the cursor, clear all movement and
+    // jump input so the player stands still.
+    [[nodiscard]] bool shouldMenuStopMovement() { return std::get<BoolValue>(menuStopsMovement); }
 
     static bool isMainThread() { return std::this_thread::get_id() == gameThreadId; }
 
@@ -178,14 +196,12 @@ private:
     ValueType ejectKey = KeyValue(VK_END);
     ValueType hudBlur = BoolValue(false);
     ValueType hudBlurIntensity = FloatValue(10.f);
-    ValueType menuBlurEnabled = BoolValue(true);
     // TODO: add disabled settings, for people who already only support dx11, gray it out
     ValueType useDX11 = BoolValue(false);
     ValueType forceDisableVSync = BoolValue(false);
     ValueType menuBlur = FloatValue(20.f);
     ValueType accentColor = ColorValue(static_cast<float>(0x32) / 255.f, static_cast<float>(0x39) / 255.f,
                                        static_cast<float>(0x76) / 255.f);
-    ValueType minimalViewBob = BoolValue(false);
     ValueType minecraftRenderer = BoolValue(false);
     ValueType textShadow = BoolValue(true);
 #ifdef LATITE_DEBUG
@@ -194,7 +210,41 @@ private:
     ValueType centerCursorMenus = BoolValue(false);
     ValueType snapLines = BoolValue(true);
     ValueType secondaryFont = TextValue(L"Segoe UI");
-    ValueType rgbSpeed = FloatValue(1.f);
+    ValueType guiLayouts = TextValue(L"");
+    ValueType fuzzySearch = BoolValue(false);
+    ValueType sidebarOpen = BoolValue(true);
+    ValueType menuStopsMovement = BoolValue(true);
+    ValueType restoreDefaultsValue = ActionValue {};
+    ValueType lastNode = TextValue(L"");
+    ValueType lastScroll = FloatValue(0.f);
+    std::shared_ptr<class Setting> restoreDefaultsSetting;
+
+    // "Restore default" is a two-step action: the first click arms it, the
+    // second within a few seconds performs the reset.
+    bool restoreDefaultsArmed = false;
+    std::chrono::steady_clock::time_point restoreDefaultsArmedAt;
+
+public:
+    // Appearance options for the menu itself, edited from Config -> Menu.
+    MenuOptions menu;
+    [[nodiscard]] bool isRestoreDefaultsArmed() {
+        // The confirmation lapses, so a stray second click much later cannot
+        // wipe the config.
+        if (restoreDefaultsArmed && std::chrono::steady_clock::now() - restoreDefaultsArmedAt > std::chrono::seconds(6)) {
+            restoreDefaultsArmed = false;
+        }
+        return restoreDefaultsArmed;
+    }
+    [[nodiscard]] bool isRestoreDefaultsSetting(class Setting* set) const {
+        return restoreDefaultsSetting.get() == set;
+    }
+    void armRestoreDefaults();
+    void cancelRestoreDefaults();
+
+    // Resets every client setting and module setting to its default and saves.
+    void restoreDefaults();
+
+private:
 
     EnumData mcRendFont;
     EnumData clientLanguage;
@@ -204,12 +254,8 @@ private:
     ComPtr<struct ID2D1BitmapBrush1> hudBlurBrush;
     ComPtr<struct ID2D1Effect> gaussianBlurEffect;
 
-    float rgbHue = 0.f;
-
     void threadsafeInit();
     void patchKey();
-
-    void updateModuleBlocking();
 
     void onUpdate(class Event& ev);
     void onKey(class Event& ev);
@@ -219,12 +265,10 @@ private:
     void onRendererCleanup(class Event& ev);
     void onFocusLost(class Event& ev);
     void onSuspended(class Event& ev);
-    void onBobView(class Event& ev);
     void onLeaveGame(class Event& ev);
     void onRenderLayer(class Event& ev);
     void onRenderOverlay(class Event& ev);
     void onPacketReceive(class Event& ev);
-    void onTick(class Event& ev);
     void onMouseRelease(class Event& ev);
 
     std::atomic_bool shouldEject = false;

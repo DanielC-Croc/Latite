@@ -40,6 +40,9 @@ private:
 
     void createTextFormats();
     void releaseTextFormats();
+    // Builds brandFont from the first .ttf/.otf in Assets/fonts, or falls back
+    // to the normal UI family.
+    void createBrandFont();
 
     std::atomic_bool hasInit = false;
     std::atomic_bool shouldReinit = false;
@@ -75,12 +78,15 @@ private:
     ComPtr<ID2D1Effect> affineTransformEffect;
     ComPtr<ID2D1Effect> blurEffect;
 
+    ComPtr<IDWriteTextFormat> primaryBold;
     ComPtr<IDWriteTextFormat> primaryFont;
     ComPtr<IDWriteTextFormat> primarySemilight;
     ComPtr<IDWriteTextFormat> primaryLight;
     ComPtr<IDWriteTextFormat> secondaryFont;
     ComPtr<IDWriteTextFormat> secondarySemilight;
     ComPtr<IDWriteTextFormat> secondaryLight;
+    ComPtr<IDWriteTextFormat> brandFont;
+    ComPtr<IDWriteFontCollection> brandCollection;
 
     std::vector<ID3D12Resource*> d3d12Targets = {};
     std::vector<ID3D11Resource*> d3d11Targets = {};
@@ -99,12 +105,16 @@ public:
     ID2D1Bitmap1* testBitmap;
 
     enum class FontSelection {
+        PrimaryBold,
         PrimaryRegular,
         PrimarySemilight,
         PrimaryLight,
         SecondaryRegular,
         SecondarySemilight,
         SecondaryLight,
+        // Loaded from Assets/fonts/brand.ttf when present. Falls back to the
+        // primary family so it is always safe to request.
+        Brand,
     };
 
     void createDeviceIndependentResources();
@@ -155,6 +165,8 @@ public:
 
     [[nodiscard]] IDWriteTextFormat* getTextFormat(FontSelection selection) {
         switch (selection) {
+        case FontSelection::PrimaryBold:
+            return primaryBold ? primaryBold.Get() : primaryFont.Get();
         case FontSelection::PrimaryRegular:
             return primaryFont.Get();
         case FontSelection::PrimarySemilight:
@@ -167,6 +179,8 @@ public:
             return secondarySemilight.Get();
         case FontSelection::SecondaryLight:
             return secondaryLight.Get();
+        case FontSelection::Brand:
+            return brandFont ? brandFont.Get() : primaryFont.Get();
         default:
             return nullptr;
         }

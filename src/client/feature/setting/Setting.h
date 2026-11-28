@@ -351,6 +351,10 @@ public:
         std::string settingName = "";
         std::vector<int> values = {};
 
+        // When the condition is not met: true hides the setting, false draws it
+        // grayed out and non-interactive.
+        bool hideWhenUnmet = true;
+
         enum Type {
             NONE,
             EQUALS,
@@ -444,6 +448,9 @@ public:
     ValueType max;
 
     Condition condition;
+
+    // Settings sharing a non-empty group id are drawn inside one rounded box.
+    std::string group = "";
 
     bool visible = true;
 

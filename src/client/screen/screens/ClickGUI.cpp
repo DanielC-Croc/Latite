@@ -11,6 +11,7 @@
 #include "client/Latite.h"
 #include "client/feature/module/Module.h"
 #include "client/feature/module/ModuleManager.h"
+#include "client/feature/module/HUDModule.h"
 #include "util/DrawContext.h"
 #include "../../render/asset/Assets.h"
 #include "client/config/ConfigManager.h"
@@ -25,7 +26,6 @@
 #undef min
 #undef max
 #endif
-#include <client/feature/module/HUDModule.h>
 
 #include <optional>
 #include <array>
@@ -36,7 +36,7 @@ using RectF = d2d::Rect;
 float calcAnim = 0.f;
 
 namespace {
-    static constexpr float setting_height_relative = 0.0168f; // 0.0168
+    static constexpr float setting_height_relative = 0.0168f;
 
     std::wstring lowercase(std::wstring text) {
         std::ranges::transform(text, text.begin(), [](wchar_t ch) {
@@ -49,19 +49,15 @@ namespace {
         return lowercase(std::move(text)).find(search) != std::wstring::npos;
     }
 
-    bool settingMatchesSearch(Setting* set, std::wstring const& search) {
-        if (search.empty()) return true;
-        if (containsSearch(set->getDisplayName(), search)) return true;
-        if (containsSearch(set->desc(), search)) return true;
-        if (containsSearch(util::StrToWStr(set->name()), search)) return true;
+    // Subsequence match, so "fb" finds "Fullbright".
+    bool fuzzyContains(std::wstring text, std::wstring const& query) {
+        if (query.empty()) return true;
 
-        if (set->enumData) {
-            for (auto& entry : *set->enumData->getEntries()) {
-                if (containsSearch(entry.name(), search)) return true;
-                if (containsSearch(entry.desc(), search)) return true;
-            }
+        const auto lowered = lowercase(std::move(text));
+        size_t pos = 0;
+        for (wchar_t ch : lowered) {
+            if (ch == query[pos] && ++pos == query.size()) return true;
         }
-
         return false;
     }
 
@@ -88,11 +84,217 @@ namespace {
 ClickGUI::ClickGUI() {
     Latite::get().addTextBox(&this->searchTextBox);
 
-    Eventing::get().listen<RenderOverlayEvent>(this, (EventListenerFunc)&ClickGUI::onRender, 1, true);
+    this->key = Latite::get().getMenuKey();
+
+    buildTree();
+
+    // Restore the last selected node, falling back to the first module group.
+    const auto saved = util::WStrToStr(Latite::get().getLastNode());
+    if (!saved.empty() && findNode(tree, saved)) {
+        selectNode(saved);
+    } else {
+        selectNode("modules.game");
+    }
+
+    Eventing::get().listen<RenderOverlayEvent>(this, (EventListenerFunc)&ClickGUI::onRender, 1);
     Eventing::get().listen<RendererCleanupEvent>(this, (EventListenerFunc)&ClickGUI::onCleanup, 1, true);
     Eventing::get().listen<RendererInitEvent>(this, (EventListenerFunc)&ClickGUI::onInit, 1, true);
     Eventing::get().listen<KeyUpdateEvent>(this, (EventListenerFunc)&ClickGUI::onKey, 1);
     Eventing::get().listen<ClickEvent>(this, (EventListenerFunc)&ClickGUI::onClick, 1);
+}
+
+void ClickGUI::buildTree() {
+    tree.clear();
+
+    GuiNode modules;
+    modules.id = "modules";
+    modules.label = L"Modules";
+    modules.children.push_back({ "modules.game", L"Game", NodeKind::ModuleGroup, Module::GAME });
+    modules.children.push_back({ "modules.hud", L"HUD", NodeKind::ModuleGroup, Module::HUD });
+    modules.children.push_back({ "modules.script", L"Scripts", NodeKind::ModuleGroup, Module::SCRIPT });
+
+    GuiNode config;
+    config.id = "config";
+    config.label = L"Config";
+    config.children.push_back({ "config.client", L"Client", NodeKind::ConfigGroup, Module::GAME });
+
+    // Config -> Menu -> one page per appearance area.
+    GuiNode menu;
+    menu.id = "config.menu";
+    menu.label = L"Menu";
+    auto addMenuPage = [&](const char* id, const wchar_t* label, const char* groupName) {
+        GuiNode page;
+        page.id = id;
+        page.label = label;
+        page.kind = NodeKind::SettingGroup;
+        page.settingGroup = groupName;
+        menu.children.push_back(std::move(page));
+    };
+    addMenuPage("config.menu.brand", L"Brand", "Menu Brand");
+    addMenuPage("config.menu.plate", L"Plate", "Menu Plate");
+    addMenuPage("config.menu.colours", L"Colours", "Menu Colours");
+    addMenuPage("config.menu.shapes", L"Shapes", "Menu Shapes");
+    addMenuPage("config.menu.type", L"Typography", "Menu Typography");
+    addMenuPage("config.menu.motion", L"Motion", "Menu Motion");
+    addMenuPage("config.menu.layout", L"Layout", "Menu Layout");
+    config.children.push_back(std::move(menu));
+
+    GuiNode hud;
+    hud.id = "hud";
+    hud.label = L"HUD";
+    hud.children.push_back({ "hud.elements", L"HUD Elements", NodeKind::HudGroup, Module::GAME });
+
+    tree.push_back(std::move(modules));
+    tree.push_back(std::move(config));
+    tree.push_back(std::move(hud));
+}
+
+ClickGUI::GuiNode* ClickGUI::findNode(std::vector<GuiNode>& nodes, std::string const& id) {
+    for (auto& node : nodes) {
+        if (node.id == id) return &node;
+        if (auto* found = findNode(node.children, id)) return found;
+    }
+    return nullptr;
+}
+
+ClickGUI::GuiNode* ClickGUI::selectedNode() {
+    if (selectedNodeId.empty()) return nullptr;
+    return findNode(tree, selectedNodeId);
+}
+
+void ClickGUI::selectNode(std::string const& id) {
+    if (selectedNodeId == id) return;
+    selectedNodeId = id;
+    contentAnim = 0.f;
+    scroll = 0.f;
+    lerpScroll = 0.f;
+    draggingScrollbar = false;
+    Latite::get().setLastNode(util::StrToWStr(id));
+}
+
+void ClickGUI::rebuildFlatNodes() {
+    flatNodeIds.clear();
+
+    // Only leaves can be selected, and keyboard navigation walks the same list
+    // the sidebar renders in order (expanded nodes only).
+    std::function<void(std::vector<GuiNode> const&)> walk = [&](std::vector<GuiNode> const& nodes) {
+        for (auto const& node : nodes) {
+            if (node.children.empty()) {
+                flatNodeIds.push_back(node.id);
+            } else if (node.expanded) {
+                walk(node.children);
+            }
+        }
+    };
+    walk(tree);
+}
+
+std::string ClickGUI::nodeIdForCategory(Module::Category category) const {
+    switch (category) {
+    case Module::HUD:
+    case Module::GAMEHUD:
+        return "modules.hud";
+    case Module::SCRIPT:
+        return "modules.script";
+    case Module::GAME:
+    default:
+        return "modules.game";
+    }
+}
+
+std::vector<ClickGUI::GuiItem> ClickGUI::itemsFor(GuiNode& node) {
+    std::vector<GuiItem> items;
+
+    switch (node.kind) {
+    case NodeKind::ModuleGroup:
+        Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
+            if (mod->isVisible() && mod->getCategory() == node.category) {
+                GuiItem item;
+                item.mod = mod.get();
+                items.push_back(std::move(item));
+            }
+        });
+        break;
+    case NodeKind::HudGroup:
+        Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
+            if (mod->isVisible() && mod->isHud()) {
+                GuiItem item;
+                item.mod = mod.get();
+                items.push_back(std::move(item));
+            }
+        });
+        {
+            GuiItem editor;
+            editor.label = L"Open HUD Editor";
+            editor.action = []() { Latite::getScreenManager().showScreen<HUDEditor>(true); };
+            items.insert(items.begin(), std::move(editor));
+        }
+        break;
+    case NodeKind::ConfigGroup:
+        Latite::getSettings().forEach([&](std::shared_ptr<Setting> set) {
+            if (!set->visible) return;
+            GuiItem item;
+            item.setting = set.get();
+            items.push_back(std::move(item));
+        });
+        break;
+    case NodeKind::SettingGroup:
+        if (auto* group = Latite::get().menu.groupByName(node.settingGroup)) {
+            group->forEach([&](std::shared_ptr<Setting> set) {
+                if (!set->visible) return;
+                GuiItem item;
+                item.setting = set.get();
+                items.push_back(std::move(item));
+            });
+        }
+        break;
+    case NodeKind::Folder:
+    default:
+        break;
+    }
+
+    std::ranges::stable_sort(items, [](GuiItem const& left, GuiItem const& right) {
+        if (left.mod && right.mod) return left.mod->getDisplayName() < right.mod->getDisplayName();
+        return false;
+    });
+
+    return items;
+}
+
+void ClickGUI::loadLayouts() {
+    globalLayout = GuiLayout::Grid;
+
+    const auto raw = util::WStrToStr(Latite::get().getGuiLayouts());
+    if (raw.empty()) return;
+
+    try {
+        const auto parsed = nlohmann::json::parse(raw);
+        if (!parsed.is_object()) return;
+
+        // "layout" is the current format. The old per-page map is ignored so
+        // everyone lands on the same global layout.
+        if (parsed.contains("layout") && parsed["layout"].is_number_integer()) {
+            const int index = parsed["layout"].get<int>();
+            if (index >= 0 && index <= 1) globalLayout = static_cast<GuiLayout>(index);
+        }
+    } catch (...) {
+        // Corrupt layout data is not fatal, fall back to the default.
+    }
+}
+
+void ClickGUI::saveLayouts() {
+    nlohmann::json out = nlohmann::json::object();
+    out["layout"] = static_cast<int>(globalLayout);
+    Latite::get().setGuiLayouts(util::StrToWStr(out.dump()));
+}
+
+ClickGUI::GuiLayout ClickGUI::layoutFor(std::string const&) {
+    return globalLayout;
+}
+
+void ClickGUI::setLayout(std::string const&, GuiLayout layout) {
+    globalLayout = layout;
+    saveLayouts();
 }
 
 void ClickGUI::updateScrollbarDrag(Vec2 const& mouse) {
@@ -108,958 +310,1043 @@ void ClickGUI::updateScrollbarDrag(Vec2 const& mouse) {
     float normalized = (thumbTop - scrollbarTrackRect.top) / availableTrack;
     scroll = std::clamp(normalized * scrollMax, 0.f, scrollMax);
 }
+void ClickGUI::drawToggle(D2DUtil& dc, d2d::Rect const& rc, bool enabled, float hoverT) {
+    // Hover eases in and out per toggle so the state change reads as motion.
+    auto& anim = toggleHoverAnim[reinterpret_cast<uintptr_t>(&rc)];
+    anim = std::lerp(anim, hoverT, std::clamp(Latite::getRenderer().getDeltaTime() * style.motionSpeed / GuiTheme::easeHover, 0.f, 1.f));
+    const d2d::Color track = enabled ? theme.accent : GuiTheme::Mix(theme.track, theme.hover, anim);
+    dc.fillRoundedRectangle(rc, track, rc.getHeight() / 2.f);
 
-void ClickGUI::onRender(Event&) {
-    static std::vector<ModuleLike> mods = {};
+    // The knob slides with the same easing instead of snapping.
+    auto& knob = toggleKnobAnim[reinterpret_cast<uintptr_t>(&rc)];
+    knob = std::lerp(knob, enabled ? 1.f : 0.f,
+                     std::clamp(Latite::getRenderer().getDeltaTime() * style.motionSpeed / GuiTheme::easeHover, 0.f, 1.f));
 
-    static size_t lastCount = 0;
-    static size_t marketScriptCount = 0;
+    const float radius = rc.getHeight() * 0.36f;
+    const float centerX = rc.left + rc.getHeight() * 0.5f +
+                          (rc.getWidth() - rc.getHeight()) * knob;
 
-    if (shouldRebuildModLikes) {
-        shouldRebuildModLikes = false;
-        mods.clear();
+    dc.brush->SetColor(theme.text.get());
+    dc.ctx->FillEllipse(D2D1::Ellipse({ centerX, rc.centerY() }, radius, radius), dc.brush);
+}
+
+void ClickGUI::renderTreeNode(D2DUtil& dc, GuiNode& node, int depth, float& y, d2d::Rect const& sidebar,
+                              float rowHeight, float indent, Vec2 const& cursorPos) {
+    const float padX = px(10.f);
+    d2d::Rect row { sidebar.left + padX + indent * static_cast<float>(depth), y, sidebar.right - padX,
+                    y + rowHeight };
+
+    const bool hasChildren = !node.children.empty();
+    const bool isSelected = node.id == selectedNodeId && !hasChildren;
+    const bool hovered = row.contains(cursorPos);
+    const float round = px(style.controlRadius);
+
+    if (hovered && !isSelected) {
+        dc.fillRoundedRectangle(row, theme.hover, round);
     }
 
-    if (mods.empty() || (Latite::getModuleManager().size() != lastCount)) {
-        lastCount = Latite::getModuleManager().size();
-        mods.clear();
-        // TODO: fetch all market scripts
+    if (isSelected) {
+        // The pill itself is drawn once, animated, before the tree.
+        selectionTargetRect = row;
+        selectionTargetValid = true;
+    }
 
-        auto plugins = Latite::getPluginManager().fetchPluginsFromMarket();
-        marketScriptCount = plugins.size();
+    const float arrowSize = rowHeight * 0.34f;
+    d2d::Rect arrowRect { row.left + rowHeight * 0.22f, row.centerY(arrowSize),
+                          row.left + rowHeight * 0.22f + arrowSize, row.centerY(arrowSize) + arrowSize };
+    if (hasChildren) {
+        dc.drawBitmapRotated(Latite::getAssets().arrowIcon.getBitmap(), arrowRect, node.expanded ? 0.f : -90.f, 0.6f);
+    }
 
-        for (auto& plug : plugins) {
-            ModuleLike container { plug.name, plug.desc, plug.id, plug.author, nullptr };
-            container.isMarketScript = true;
-            container.pluginAuthor = plug.author;
+    // Hierarchy weight: top-level categories are bold, sub-categories keep the
+    // normal weight, and the third level is thin so it reads as the lightest.
+    FontSelection labelFont = FontSelection::PrimaryRegular;
+    float labelAlpha = 0.74f;
+    float labelSize = px(GuiTheme::headerTextSize) * style.typeScale * 0.92f;
+    if (hasChildren && depth == 0) {
+        labelFont = FontSelection::PrimaryBold;
+        labelAlpha = 0.95f;
+    } else if (depth >= 2) {
+        labelFont = FontSelection::PrimaryLight;
+        labelAlpha = 0.60f;
+        labelSize *= 0.97f;
+    }
+    if (isSelected) labelAlpha = GuiTheme::alphaText;
 
-            if (PluginManager::isPluginInstalled(plug.id)) {
-                container.pluginInstalled = true;
-            }
+    d2d::Rect labelRect { arrowRect.right + rowHeight * 0.24f, row.top, row.right - rowHeight * 0.12f, row.bottom };
+    dc.drawSingleLineFitted(labelRect, titleCase(node.label), theme.mutedAt(labelAlpha), labelFont, labelSize,
+                            DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 
-            mods.emplace_back(container);
+    if (justClicked[0] && hovered) {
+        if (hasChildren) {
+            node.expanded = !node.expanded;
+            rebuildFlatNodes();
+            if (!node.expanded) redirectAfterCollapse(node);
+            playClickSound();
+        } else {
+            selectNode(node.id);
+            playClickSound();
+        }
+    }
+
+    y += rowHeight + px(GuiTheme::spaceXs);
+
+    if (!hasChildren) return;
+
+    // Expanding and collapsing: children slide out from under their parent,
+    // clipped to the animated block height.
+    const float blockHeight = subtreeHeight(node, rowHeight);
+    float& expand = nodeExpandAnim[node.id];
+    expand = std::lerp(expand, node.expanded ? 1.f : 0.f,
+                       std::clamp(Latite::getRenderer().getDeltaTime() * style.motionSpeed * 0.30f, 0.f, 1.f));
+    if (expand < 0.001f) expand = 0.f;
+    if (expand > 0.999f) expand = 1.f;
+
+    if (expand > 0.f && blockHeight > 0.f) {
+        const float clipTop = y;
+        dc.ctx->PushAxisAlignedClip({ sidebar.left, clipTop, sidebar.right, clipTop + blockHeight * expand },
+                                    D2D1_ANTIALIAS_MODE_ALIASED);
+        float childY = clipTop - blockHeight * (1.f - expand);
+        for (auto& child : node.children) {
+            renderTreeNode(dc, child, depth + 1, childY, sidebar, rowHeight, indent, cursorPos);
+        }
+        dc.ctx->PopAxisAlignedClip();
+    }
+
+    y += blockHeight * expand;
+}
+
+float ClickGUI::subtreeHeight(GuiNode& node, float rowHeight) const {
+    if (node.children.empty()) return 0.f;
+
+    const float gap = px(GuiTheme::spaceXs);
+    float height = gap;
+    for (auto& child : node.children) {
+        height += rowHeight + gap;
+        if (!child.children.empty()) {
+            const auto it = nodeExpandAnim.find(child.id);
+            const float expand = it == nodeExpandAnim.end() ? (child.expanded ? 1.f : 0.f) : it->second;
+            height += subtreeHeight(child, rowHeight) * expand;
+        }
+    }
+    return height;
+}
+
+bool ClickGUI::nodeContains(GuiNode const& node, std::string const& id) {
+    if (node.id == id) return true;
+    for (auto const& child : node.children) {
+        if (nodeContains(child, id)) return true;
+    }
+    return false;
+}
+
+std::string ClickGUI::firstVisibleLeaf(std::vector<GuiNode>& nodes) {
+    for (auto& node : nodes) {
+        if (node.children.empty()) return node.id;
+        if (!node.expanded) continue;
+        auto found = firstVisibleLeaf(node.children);
+        if (!found.empty()) return found;
+    }
+    return {};
+}
+
+void ClickGUI::redirectAfterCollapse(GuiNode const& collapsed) {
+    if (!nodeContains(collapsed, selectedNodeId)) return;
+
+    auto leaf = firstVisibleLeaf(tree);
+    if (leaf.empty()) {
+        // Nothing is open: fall back to the top of the modules category.
+        if (auto* modules = findNode(tree, "modules")) modules->expanded = true;
+        leaf = "modules.game";
+    }
+
+    if (selectedNodeId != leaf) selectNode(leaf);
+}
+
+void ClickGUI::updateSelectionAnim(float motionDt) {
+    if (!selectionTargetValid) return;
+
+    if (!selectionAnimInit) {
+        selectionX = selectionTargetRect.left;
+        selectionY = selectionTargetRect.top;
+        selectionW = selectionTargetRect.getWidth();
+        selectionH = selectionTargetRect.getHeight();
+        selectionAnimInit = true;
+        return;
+    }
+
+    const float t = std::clamp(motionDt * 0.30f, 0.f, 1.f);
+    selectionX = std::lerp(selectionX, selectionTargetRect.left, t);
+    selectionY = std::lerp(selectionY, selectionTargetRect.top, t);
+    selectionW = std::lerp(selectionW, selectionTargetRect.getWidth(), t);
+    selectionH = std::lerp(selectionH, selectionTargetRect.getHeight(), t);
+}
+
+void ClickGUI::drawSelectionIndicator(D2DUtil& dc) {
+    if (!selectionTargetValid || !selectionAnimInit) return;
+
+    const d2d::Rect row { selectionX, selectionY, selectionX + selectionW, selectionY + selectionH };
+    const float round = px(style.controlRadius);
+    dc.fillRoundedRectangle(row, theme.accent.asAlpha(GuiTheme::alphaAccentFill), round);
+
+    const float barWidth = std::max(2.f, px(3.f));
+    dc.fillRoundedRectangle(
+        { row.left, row.top + row.getHeight() * 0.18f, row.left + barWidth, row.bottom - row.getHeight() * 0.18f },
+        theme.accent, barWidth * 0.5f);
+}
+
+void ClickGUI::renderLayoutSelector(D2DUtil& dc, d2d::Rect const& bounds, GuiNode& node, Vec2 const& cursorPos) {
+    static constexpr std::array<std::pair<const wchar_t*, GuiLayout>, 2> entries = {
+        std::pair { L"List", GuiLayout::List },
+        std::pair { L"Grid", GuiLayout::Grid },
+    };
+
+    const GuiLayout current = layoutFor(node.id);
+    const float gap = px(GuiTheme::spaceXs) * 0.5f;
+    const float buttonWidth = px(46.f);
+    float x = bounds.right - (buttonWidth * 2.f + gap);
+
+    for (auto const& [label, mode] : entries) {
+        d2d::Rect button { x, bounds.top, x + buttonWidth, bounds.bottom };
+        const bool selected = current == mode;
+        const bool hovered = button.contains(cursorPos);
+
+        dc.fillRoundedRectangle(button,
+                                selected ? theme.accent.asAlpha(GuiTheme::alphaAccentFill)
+                                         : (hovered ? theme.hover : theme.track),
+                                px(style.controlRadius));
+        dc.drawSingleLineFitted(button, label,
+                                theme.mutedAt(selected ? GuiTheme::alphaText : GuiTheme::alphaTextMuted),
+                                FontSelection::PrimaryRegular, px(11.f), DWRITE_TEXT_ALIGNMENT_CENTER,
+                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+        if (justClicked[0] && hovered && !selected) {
+            setLayout(node.id, mode);
+            playClickSound();
         }
 
-        Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
-            if (mod->isVisible()) {
-                ModuleLike container { mod->getDisplayName(), mod->desc(), {}, {}, mod };
-                mods.emplace_back(container);
+        x += buttonWidth + gap;
+    }
+}
+
+void ClickGUI::renderEmptyState(D2DUtil& dc, d2d::Rect const& region, GuiNode& node, Vec2 const& cursorPos) {
+    const std::wstring text =
+        node.kind == NodeKind::HudGroup ? LocalizeString::get("client.ui.clickGui.empty.hud").value() : L"";
+    const std::wstring message = text.empty() ? L"Nothing here yet" : text;
+
+    d2d::Rect textRect { region.left, region.centerY(px(40.f)), region.right, region.centerY(px(40.f)) + px(20.f) };
+    dc.drawText(textRect, message, theme.mutedAt(GuiTheme::alphaTextMuted), FontSelection::PrimaryRegular, px(13.f),
+                DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+
+    if (node.kind == NodeKind::HudGroup) {
+        d2d::Rect button { region.center().x - px(80.f), textRect.bottom + px(GuiTheme::spaceMd),
+                           region.center().x + px(80.f), textRect.bottom + px(GuiTheme::spaceMd) + px(30.f) };
+        const bool hovered = button.contains(cursorPos);
+        dc.fillRoundedRectangle(button, hovered ? theme.accent.asAlpha(GuiTheme::alphaAccentFill) : theme.track,
+                                px(style.controlRadius));
+        dc.drawSingleLineFitted(button, L"Open HUD Editor", theme.mutedAt(GuiTheme::alphaText),
+                                FontSelection::PrimaryRegular, px(12.f), DWRITE_TEXT_ALIGNMENT_CENTER,
+                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (justClicked[0] && hovered) {
+            playClickSound();
+            Latite::getScreenManager().showScreen<HUDEditor>(true);
+        }
+    }
+}
+
+float ClickGUI::drawModuleCard(D2DUtil& dc, Module* mod, d2d::Rect const& tile, Vec2 const& cursorPos) {
+    auto* backBuffer = Latite::getRenderer().getBitmap();
+
+    const float headerHeight = tile.getHeight();
+    const float pad = px(GuiTheme::spaceSm);
+    const float toggleHeight = px(16.f);
+    const float toggleWidth = toggleHeight * 2.1f;
+
+    d2d::Rect header { tile.left, tile.top, tile.right, tile.top + headerHeight };
+    d2d::Rect toggleRect { header.right - pad - toggleWidth, header.centerY(toggleHeight), header.right - pad,
+                           header.centerY(toggleHeight) + toggleHeight };
+    d2d::Rect nameRect { header.left + pad, header.top, toggleRect.left - pad, header.bottom };
+
+    const float settingsWidth = header.getWidth() - pad * 2.f;
+    const float settingsTop = header.bottom + px(GuiTheme::spaceSm);
+    float settingsBottom = settingsTop;
+    std::vector<std::pair<float, float>> disabledRows;
+
+    // Draw the settings offscreen first so the card can be sized around them.
+    dc.ctx->SetTarget(auxiliaryBitmap.Get());
+    dc.ctx->Clear();
+    {
+        float y = settingsTop;
+
+        const std::wstring description = mod->desc();
+        if (!description.empty()) {
+            d2d::Rect descRect { header.left + pad, y, header.right - pad, y + headerHeight };
+            descRect.bottom = descRect.top + dc.getMeasuredTextHeight(descRect, description,
+                                                                     FontSelection::PrimaryRegular, px(11.f), 4.f);
+            dc.drawWrappedTextClipped(descRect, description, theme.mutedAt(GuiTheme::alphaTextDescription),
+                                      FontSelection::PrimaryRegular, px(11.f));
+            y = descRect.bottom + px(GuiTheme::spaceSm);
+        }
+
+        mod->settings->forEach([&](std::shared_ptr<Setting> set) {
+            if (!set->visible) return;
+
+            const bool conditionMet = set->shouldRender(*mod->settings);
+            const bool disabled = !conditionMet && !set->condition.hideWhenUnmet;
+            if (!conditionMet && set->condition.hideWhenUnmet) return;
+
+            disableSettingInteraction = disabled;
+            const float newY =
+                drawSetting(set.get(), mod->settings.get(), { header.left + pad, y }, dc, settingsWidth, 0.34f);
+            disableSettingInteraction = false;
+
+            if ((newY - y) > 2.f) {
+                if (disabled) disabledRows.push_back({ y, newY });
+                y = newY + px(GuiTheme::spaceSm);
             }
-            return false;
+        });
+
+        settingsBottom = y;
+    }
+    dc.ctx->SetTarget(backBuffer);
+
+    const float cardBottom = settingsBottom + pad;
+    d2d::Rect card { header.left, header.top, header.right, cardBottom };
+    const float round = px(style.cardRadius);
+
+    dc.fillRoundedRectangle(card, theme.card, round);
+    dc.drawRoundedRectangle(card, theme.outline, round, 1.f, DrawUtil::OutlinePosition::Inside);
+
+    dc.drawSingleLineFitted(nameRect, mod->getDisplayName(), theme.mutedAt(GuiTheme::alphaText),
+                            FontSelection::PrimaryRegular, px(GuiTheme::headerTextSize) * style.typeScale, DWRITE_TEXT_ALIGNMENT_LEADING,
+                            DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+    const bool toggleHovered = shouldSelect(toggleRect, cursorPos);
+    drawToggle(dc, toggleRect, mod->isEnabled(), toggleHovered ? 1.f : 0.f);
+
+    if (settingsBottom > settingsTop) {
+        dc.ctx->DrawBitmap(auxiliaryBitmap.Get());
+    }
+
+    for (auto const& [top, bottom] : disabledRows) {
+        dc.fillRoundedRectangle({ header.left + pad, top, header.right - pad, bottom }, d2d::Color(0, 0, 0, 0.28f),
+                                px(style.controlRadius));
+    }
+
+    if (toggleHovered && justClicked[0]) {
+        if (mod->isToggleable()) {
+            mod->setEnabled(!mod->isEnabled());
+        } else {
+            mod->setEnabled(true);
+        }
+        playClickSound();
+    } else if (!toggleHovered && shouldSelect(header, cursorPos) && justClicked[0]) {
+        expandedModules.erase(mod->name());
+    }
+
+    return cardBottom;
+}
+
+void ClickGUI::renderItems(D2DUtil& dc, GuiNode& node, d2d::Rect const& region, Vec2 const& cursorPos) {
+    auto items = itemsFor(node);
+
+    const std::wstring search = lowercase(searchTextBox.getText());
+    if (!search.empty()) {
+        const bool fuzzy = Latite::get().getFuzzySearch();
+        auto matches = [&](std::wstring const& text) {
+            return fuzzy ? fuzzyContains(text, search) : containsSearch(text, search);
+        };
+
+        std::erase_if(items, [&](GuiItem const& item) {
+            if (item.mod) {
+                return !(matches(item.mod->getDisplayName()) || matches(item.mod->desc()) ||
+                         matches(util::StrToWStr(item.mod->name())));
+            }
+            if (item.setting) {
+                auto& set = *item.setting;
+                if (set.enumData) {
+                    for (auto& entry : *set.enumData->getEntries()) {
+                        if (matches(entry.name()) || matches(entry.desc())) return false;
+                    }
+                }
+                return !(matches(set.getDisplayName()) || matches(set.desc()) ||
+                         matches(util::StrToWStr(set.name())));
+            }
+            return !matches(item.label);
         });
     }
 
+    if (node.kind == NodeKind::ConfigGroup || node.kind == NodeKind::SettingGroup) {
+        SettingGroup* group = &Latite::getSettings();
+        if (node.kind == NodeKind::SettingGroup) {
+            if (auto* menuGroup = Latite::get().menu.groupByName(node.settingGroup)) group = menuGroup;
+        }
+        renderConfigItems(dc, items, region, cursorPos, *group);
+        return;
+    }
+
+    if (items.empty() && search.empty()) {
+        scrollMax = 0.f;
+        renderEmptyState(dc, region, node, cursorPos);
+        return;
+    }
+
+    const GuiLayout layout = layoutFor(node.id);
+    const bool grid = layout == GuiLayout::Grid;
+    const int columns = grid ? 3 : 1;
+    const float gap = px(GuiTheme::spaceSm);
+    const float itemWidth = (region.getWidth() - gap * static_cast<float>(columns - 1)) / static_cast<float>(columns);
+    const float tileHeight = px(grid ? GuiTheme::tileHeightGrid : GuiTheme::tileHeightList) * style.density;
+    const float round = px(style.cardRadius);
+
+    scroll = std::clamp(scroll, 0.f, scrollMax);
+    // Snappier follow, so scrolling does not feel like it lags behind the wheel.
+    lerpScroll = std::lerp(lerpScroll, scroll,
+                           std::clamp(Latite::getRenderer().getDeltaTime() * 0.45f * style.motionSpeed, 0.f, 1.f));
+
+    float cursorY = 0.f;
+    int column = 0;
+    bool first = true;
+
+    for (auto& item : items) {
+        const bool expanded = item.mod != nullptr && expandedModules.contains(item.mod->name());
+
+        if (expanded && column != 0) {
+            cursorY += tileHeight + gap;
+            column = 0;
+        }
+
+        const float width = expanded ? region.getWidth() : itemWidth;
+        const float x = region.left + static_cast<float>(column) * (itemWidth + gap);
+        const float top = region.top - lerpScroll + cursorY;
+        d2d::Rect tile { x, top, x + width, top + tileHeight };
+
+        if (expanded) {
+            const float bottom = drawModuleCard(dc, item.mod, tile, cursorPos);
+            cursorY += (bottom - top) + gap;
+            column = 0;
+            first = false;
+            continue;
+        }
+
+        const bool hovered = shouldSelect(tile, cursorPos);
+        dc.fillRoundedRectangle(tile, theme.card, round);
+
+        if (item.mod && item.mod->isEnabled()) {
+            dc.drawRoundedRectangle(tile, theme.accent.asAlpha(GuiTheme::alphaAccentLine), round, 1.f,
+                                    DrawUtil::OutlinePosition::Inside);
+        } else if (hovered) {
+            dc.fillRoundedRectangle(tile, theme.hover, round);
+        } else {
+            dc.drawRoundedRectangle(tile, theme.outline, round, 1.f, DrawUtil::OutlinePosition::Inside);
+        }
+
+        const float pad = px(GuiTheme::spaceSm);
+
+        if (item.setting) {
+            drawSetting(item.setting, &Latite::getSettings(), { tile.left + pad, tile.top + pad }, dc,
+                        tile.getWidth() - pad * 2.f, 0.38f);
+        } else if (item.mod) {
+            const float toggleHeight = px(16.f);
+            const float toggleWidth = toggleHeight * 2.1f;
+            d2d::Rect toggleRect { tile.right - pad - toggleWidth, tile.centerY(toggleHeight), tile.right - pad,
+                                   tile.centerY(toggleHeight) + toggleHeight };
+            d2d::Rect textRect { tile.left + pad, tile.top + px(6.f), toggleRect.left - pad, tile.bottom - px(4.f) };
+
+            const bool toggleHovered = shouldSelect(toggleRect, cursorPos);
+            if (toggleHovered && justClicked[0]) {
+                if (item.mod->isToggleable()) {
+                    item.mod->setEnabled(!item.mod->isEnabled());
+                } else {
+                    item.mod->setEnabled(true);
+                }
+                playClickSound();
+            } else if (hovered && justClicked[0]) {
+                expandedModules.insert(item.mod->name());
+            }
+
+            // Description is always present, in muted text under the label.
+            const std::wstring description = item.mod->desc();
+            if (description.empty()) {
+                dc.drawSingleLineFitted(textRect, item.mod->getDisplayName(), theme.mutedAt(GuiTheme::alphaText),
+                                        FontSelection::PrimaryRegular, px(GuiTheme::headerTextSize) * style.typeScale,
+                                        DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            } else {
+                const float labelHeight = px(17.f);
+                d2d::Rect nameRect = textRect;
+                nameRect.bottom = std::min(textRect.top + labelHeight, textRect.bottom);
+                d2d::Rect descRect { textRect.left, nameRect.bottom, textRect.right, textRect.bottom };
+
+                dc.drawSingleLineFitted(nameRect, item.mod->getDisplayName(), theme.mutedAt(GuiTheme::alphaText),
+                                        FontSelection::PrimaryRegular, px(GuiTheme::headerTextSize) * style.typeScale,
+                                        DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+                const float descSize = px(10.f);
+                dc.drawSingleLineFitted(
+                    descRect, dc.ellipsizeToWidth(description, FontSelection::PrimaryRegular, descSize,
+                                                  descRect.getWidth()),
+                    theme.mutedAt(GuiTheme::alphaTextDescription), FontSelection::PrimaryRegular, descSize,
+                    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            }
+            drawToggle(dc, toggleRect, item.mod->isEnabled(), toggleHovered ? 1.f : 0.f);
+        } else {
+            d2d::Rect buttonRect { tile.left + pad, tile.top + pad, tile.right - pad, tile.bottom - pad };
+            dc.fillRoundedRectangle(buttonRect,
+                                    hovered ? theme.accent.asAlpha(GuiTheme::alphaAccentFill) : theme.track,
+                                    px(style.controlRadius));
+            dc.drawSingleLineFitted(buttonRect, item.label, theme.mutedAt(GuiTheme::alphaText),
+                                    FontSelection::PrimaryRegular, px(12.f), DWRITE_TEXT_ALIGNMENT_CENTER,
+                                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+            if (hovered && justClicked[0]) {
+                playClickSound();
+                if (item.action) item.action();
+            }
+        }
+
+        first = false;
+        ++column;
+        if (column >= columns) {
+            column = 0;
+            cursorY += tileHeight + gap;
+        }
+    }
+
+    if (column != 0) cursorY += tileHeight + gap;
+
+    scrollMax = std::max(0.f, cursorY - gap - region.getHeight());
+
+    // Sticky header: once a long grid is scrolled, pin the name of the sidebar
+    // group the rows belong to just under the toolbar so context never scrolls
+    // away.
+    stickyHeader.clear();
+    if (grid && lerpScroll > px(GuiTheme::spaceMd)) stickyHeader = titleCase(node.label);
+
+    drawScrollbar(dc, region, cursorPos);
+}
+
+void ClickGUI::drawScrollbar(D2DUtil& dc, d2d::Rect const& region, Vec2 const& cursorPos) {
+    if (scrollMax <= 0.f) {
+        scrollbarTrackRect = {};
+        scrollbarThumbRect = {};
+        return;
+    }
+
+    const float trackWidth = px(4.f);
+    const float trackX = region.right - trackWidth;
+    d2d::Rect track { trackX, region.top, trackX + trackWidth, region.bottom };
+    const float thumbHeight =
+        std::max(px(28.f), region.getHeight() * (region.getHeight() / (region.getHeight() + scrollMax)));
+    float thumbY = track.top + ((track.getHeight() - thumbHeight) * (scroll / scrollMax));
+    scrollbarTrackRect = track;
+    scrollbarThumbRect = { track.left, thumbY, track.right, thumbY + thumbHeight };
+
+    if (!colorPicker.setting && justClicked[0] && scrollbarTrackRect.contains(cursorPos)) {
+        draggingScrollbar = true;
+        if (scrollbarThumbRect.contains(cursorPos)) {
+            scrollbarDragOffset = cursorPos.y - scrollbarThumbRect.top;
+        } else {
+            scrollbarDragOffset = scrollbarThumbRect.getHeight() * 0.5f;
+            updateScrollbarDrag(cursorPos);
+            thumbY = track.top + ((track.getHeight() - thumbHeight) * (scroll / scrollMax));
+            scrollbarThumbRect = { track.left, thumbY, track.right, thumbY + thumbHeight };
+        }
+    }
+
+    dc.fillRoundedRectangle(scrollbarTrackRect, theme.track, trackWidth * 0.5f);
+    dc.fillRoundedRectangle(scrollbarThumbRect, draggingScrollbar || scrollbarThumbRect.contains(cursorPos)
+                                                    ? theme.accent
+                                                    : theme.thumb,
+                            trackWidth * 0.5f);
+}
+
+void ClickGUI::renderConfigItems(D2DUtil& dc, std::vector<GuiItem>& items, d2d::Rect const& region,
+                                 Vec2 const& cursorPos, SettingGroup& globalGroup) {
+    scroll = std::clamp(scroll, 0.f, scrollMax);
+    lerpScroll =
+        std::lerp(lerpScroll, scroll, std::clamp(Latite::getRenderer().getDeltaTime() * 0.45f * style.motionSpeed, 0.f, 1.f));
+
+    auto* backBuffer = Latite::getRenderer().getBitmap();
+
+    struct Row {
+        float top;
+        float bottom;
+        std::string group;
+        bool disabled;
+    };
+
+    std::vector<Row> rows;
+
+    const float width = region.getWidth() - px(12.f);
+    const float startY = region.top - lerpScroll;
+    const float rowPad = px(GuiTheme::spaceXs);
+
+    // Drawn offscreen so the group boxes can be placed behind the settings.
+    dc.ctx->SetTarget(auxiliaryBitmap.Get());
+    dc.ctx->Clear();
+
+    float y = startY;
+    for (auto& item : items) {
+        if (!item.setting) continue;
+
+        auto& set = *item.setting;
+        const bool conditionMet = set.shouldRender(globalGroup);
+        const bool disabled = !conditionMet && !set.condition.hideWhenUnmet;
+        if (!conditionMet && set.condition.hideWhenUnmet) continue;
+
+        disableSettingInteraction = disabled;
+        // Rows sharing a group id sit inside one plate, so they are inset to
+        // leave that plate visible padding on both sides.
+        const float groupInset = set.group.empty() ? 0.f : px(GuiTheme::spaceSm);
+        const float bottom =
+            drawSetting(item.setting, &globalGroup, { region.left + groupInset, y }, dc, width - groupInset * 2.f, 0.34f);
+        disableSettingInteraction = false;
+
+        if ((bottom - y) < 2.f) continue;
+
+        rows.push_back({ y, bottom, set.group, disabled });
+        y = bottom + rowPad;
+    }
+    const float contentBottom = y;
+    dc.ctx->SetTarget(backBuffer);
+
+    if (rows.empty()) {
+        scrollMax = 0.f;
+        return;
+    }
+
+    // One box behind each run of settings sharing a group id.
+    for (size_t i = 0; i < rows.size();) {
+        if (rows[i].group.empty()) {
+            ++i;
+            continue;
+        }
+
+        size_t last = i;
+        while (last + 1 < rows.size() && rows[last + 1].group == rows[i].group) ++last;
+
+        {
+            const float boxPadY = px(GuiTheme::spaceXs);
+            d2d::Rect box { region.left, rows[i].top - boxPadY, region.left + width, rows[last].bottom + boxPadY };
+            d2d::Color fill = theme.card;
+            fill.a *= 0.65f;
+            dc.fillRoundedRectangle(box, fill, px(style.cardRadius));
+            dc.drawRoundedRectangle(box, theme.outline, px(style.cardRadius), 1.f,
+                                    DrawUtil::OutlinePosition::Inside);
+        }
+
+        i = last + 1;
+    }
+
+    dc.ctx->DrawBitmap(auxiliaryBitmap.Get());
+
+    for (auto const& row : rows) {
+        if (!row.disabled) continue;
+        dc.fillRoundedRectangle({ region.left, row.top, region.left + width, row.bottom }, d2d::Color(0, 0, 0, 0.28f),
+                                px(style.controlRadius));
+    }
+
+    scrollMax = std::max(0.f, (contentBottom - startY) - region.getHeight());
+    drawScrollbar(dc, region, cursorPos);
+}
+void ClickGUI::onRender(Event&) {
     {
         auto scn = Latite::getScreenManager().getActiveScreen();
-        if (!isActive() && (calcAnim < 0.03f)) {
+        if (!isActive() && calcAnim < 0.03f) {
             calcAnim = 0.f;
             return;
         }
-        if (scn) {
-            auto scnName = scn->get().getName();
-            if (scnName != this->getName()) {
-                calcAnim = 0.f;
-                return;
-            }
+        if (scn && scn->get().getName() != this->getName()) {
+            calcAnim = 0.f;
+            return;
         }
+    }
+
+    if (jumpModule) {
+        if (auto mod = Latite::getModuleManager().find(*jumpModule)) {
+            selectNode(nodeIdForCategory(mod->getCategory()));
+            expandedModules.insert(mod->name());
+        }
+        jumpModule = std::nullopt;
     }
 
     bool shouldArrow = true;
 
-    if (colorPicker.setting) {
-        addLayer(cPickerRect);
-    }
+    if (colorPicker.setting) addLayer(cPickerRect);
 
     D2DUtil dc;
     if (!isActive()) justClicked = { false, false, false };
     dc.ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
     Vec2& cursorPos = SDK::ClientInstance::get()->cursorPos;
-    auto accentColor = d2d::Color(Latite::get().getAccentColor().getMainColor());
     updateScrollbarDrag(cursorPos);
     if (!mouseButtons[0]) draggingScrollbar = false;
-
-    // auto& ev = reinterpret_cast<RenderOverlayEvent&>(evGeneric);
-    auto& rend = Latite::getRenderer();
-    auto ss = rend.getScreenSize();
-
-    adaptedScale = ss.width / 1920.f;
-
-    float guiX = ss.width / 4.f;
-    float guiY = ss.height / 4.f;
-    {
-        float totalWidth = ss.height * (16.f / 9.f);
-        ;
-
-        float realGuiX = totalWidth / 2.f;
-
-        guiX = (ss.width / 2.25f) - (realGuiX / 2.f);
-        guiY = (ss.height / 5.f);
-    }
-
-    rect = { guiX, guiY, ss.width - guiX, ss.height - guiY };
-    float guiWidth = rect.getWidth();
-    const bool rtl = Latite::get().getL10nData().isSelectedLanguageRightToLeft();
-
-    if (Latite::get().getMenuBlur())
-        dc.drawGaussianBlur(Latite::get().getMenuBlur().value() * (isActive() ? 1.f : calcAnim));
-
-    // Animation
-    D2D1::Matrix3x2F oTransform;
-    D2D1::Matrix3x2F currentMatr;
-    if (isActive()) {
-        dc.ctx->GetTransform(&oTransform);
-
-        dc.ctx->SetTransform(
-            D2D1::Matrix3x2F::Scale({ calcAnim, calcAnim }, D2D1_POINT_2F(rect.center().x, rect.center().y)));
-        dc.ctx->GetTransform(&currentMatr);
-    }
-    calcAnim = std::lerp(calcAnim, isActive() ? 1.f : 0.f, Latite::getRenderer().getDeltaTime() * 0.2f);
-
-    d2d::Color outline = d2d::Color::RGB(0, 0, 0);
-    outline.a = 0.28f;
-    d2d::Color rcColor = d2d::Color::RGB(0x7, 0x7, 0x7);
-    rcColor.a = 0.75f;
     rect.round();
 
+    auto& rend = Latite::getRenderer();
+    const auto ss = rend.getScreenSize();
+    // Scale by the tighter axis so a narrow window shrinks the menu instead of
+    // letting it spill past the screen edge.
+    adaptedScale = std::min(ss.width / 1920.f, ss.height / 1080.f);
+
+    refreshStyle();
+
+    // Theme: one place for every colour, refreshed when the preset or accent changes.
+    static d2d::Color appliedAccent {};
+    const d2d::Color accentColor(Latite::get().getAccentColor().getMainColor());
+    if (accentColor.r != appliedAccent.r || accentColor.g != appliedAccent.g || accentColor.b != appliedAccent.b) {
+        theme.apply(0, accentColor);
+        appliedAccent = accentColor;
+    }
+
+    // Config -> Menu -> Colours overrides the preset palette.
+    theme.panel = style.panel;
+    theme.sidebar = style.sidebar;
+    theme.card = style.card;
+    theme.outline = style.outline;
+    theme.text = style.text;
+    theme.textMuted = style.textMuted;
+
+    // Motion: panel scale-in, hover easing and the sidebar collapse slide.
+    const float dt = rend.getDeltaTime();
+    const float motionDt = dt * style.motionSpeed;
+    calcAnim = style.animatePanel ? std::lerp(calcAnim, isActive() ? 1.f : 0.f, std::clamp(motionDt * 0.2f, 0.f, 1.f))
+                                  : (isActive() ? 1.f : 0.f);
     if (!isActive()) return;
-    // Shadow effect stuff
-    auto shadowEffect = Latite::getRenderer().getShadowEffect();
-    shadowEffect->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0.f, 0.f, 0.f, 0.1f));
-    auto affineTransformEffect = Latite::getRenderer().getAffineTransformEffect();
 
-    D2D1::Matrix3x2F mat = D2D1::Matrix3x2F::Translation(10.f * adaptedScale, 5.f * adaptedScale);
-    affineTransformEffect->SetInputEffect(0, shadowEffect);
-    affineTransformEffect->SetValue(D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX, mat);
-    // Shadow effect bitmap
-    auto myBitmap = rend.getBitmap();
-    //
+    const bool sidebarOpen = Latite::get().getSidebarOpen();
+    sidebarAnim = std::lerp(sidebarAnim, sidebarOpen ? 1.f : 0.f,
+                            std::clamp(motionDt * GuiTheme::easeCollapse * 0.05f, 0.f, 1.f));
+    if (sidebarAnim < 0.001f) sidebarAnim = 0.f;
+    if (sidebarAnim > 0.999f) sidebarAnim = 1.f;
 
-    // Menu Rect
-    dc.fillRoundedRectangle(rect, rcColor, 19.f * adaptedScale);
-    dc.drawRoundedRectangle(rect, outline, 19.f * adaptedScale, 4.f * adaptedScale, DrawUtil::OutlinePosition::Outside);
+    hoverAnim = std::lerp(hoverAnim, 0.f, std::clamp(motionDt * 0.06f, 0.f, 1.f));
+    contentAnim = std::lerp(contentAnim, 1.f, std::clamp(motionDt * 0.32f, 0.f, 1.f));
 
-    float offX = 0.01689f * rect.getWidth();
-    float offY = 0.03191f * rect.getHeight();
-    float imgSize = 0.05338f * rect.getWidth();
-
-    RectF logoRect = d2d::rectFromStart(rect, offX, rect.top + offY, imgSize, imgSize, rtl);
-
-    // Latite Logo + text
     {
-        {
-            auto bmp = Latite::getAssets().latiteLogo.getBitmap();
+        const float totalWidth = ss.height * (16.f / 9.f);
+        const float realGuiX = totalWidth / 2.f;
+        const float guiX = (ss.width / 2.25f) - (realGuiX / 2.f);
+        const float guiY = ss.height / 5.f;
 
-            D2D1::Matrix3x2F oMat;
-            auto sz = Latite::getRenderer().getScreenSize();
+        d2d::Rect target { guiX, guiY, ss.width - guiX, ss.height - guiY };
+        const float margin = std::max(6.f, ss.height * 0.012f);
+        // Reserve the strip above the panel for the brand line.
+        const float brandHeight = std::max(26.f, 72.f * adaptedScale);
+        target.left = std::max(target.left, margin);
+        target.top = std::max(target.top, margin + brandHeight);
+        target.right = std::min(target.right, ss.width - margin);
+        target.bottom = std::min(target.bottom, ss.height - margin);
 
-            D2D1::Matrix3x2F m;
-
-            // dc.ctx->GetTransform(&m);
-            // dc.ctx->SetTransform(D2D1::Matrix3x2F::Scale(41.f / sz.width, 41.f / sz.height) *
-            // D2D1::Matrix3x2F::Translation(logoRect.left, logoRect.top) * m);
-            dc.ctx->DrawBitmap(bmp, logoRect, 1.f);
-            // dc.ctx->DrawImage(compositeEffect.Get(), { 0.f, 0.f });
-            // dc.ctx->SetTransform(m);
+        const float minPanelHeight = std::min(ss.height * 0.45f, 220.f);
+        if (target.bottom - target.top < minPanelHeight) {
+            target.top = std::max(margin, target.bottom - minPanelHeight);
         }
-
-        // Latite Text
-        float realLogoHeight = rect.getHeight() * 0.077921f;
-        float titleSize = 25.f * adaptedScale;
-        std::wstring titleText = L"\x202ALatite Client\x202C";
-        float titleGap = 9.f * adaptedScale;
-        float titleWidth = 500.f * adaptedScale;
-        RectF titleRect = rtl ? RectF { logoRect.left - titleGap - titleWidth, logoRect.top, logoRect.left - titleGap,
-                                        logoRect.top + realLogoHeight }
-                              : RectF { logoRect.right + titleGap, logoRect.top, logoRect.right + titleGap + titleWidth,
-                                        logoRect.top + realLogoHeight };
-        dc.drawText(titleRect, titleText, d2d::Color(1.f, 1.f, 1.f, 1.f), FontSelection::PrimaryLight, titleSize,
-                    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+        rect = target;
     }
 
-    // X button / other menus
-    {
-        // x btn calc
-        float xOffs = rect.getWidth() * 0.02217f;
-        float yOffs = rect.getHeight() * 0.04432f;
+    const float width = rect.getWidth();
+    const float height = rect.getHeight();
 
-        float xWidth = rect.getWidth() * 0.02323f;
-        float xHeight = xWidth; // rect.getHeight() * 0.04078f;
+    if (const float blur = Latite::get().getMenuBlur(); blur > 0.f) dc.drawGaussianBlur(blur * calcAnim);
 
-        RectF xRect = d2d::rectFromEnd(rect, xOffs, rect.top + yOffs, xWidth, xHeight, rtl);
+    D2D1::Matrix3x2F oTransform;
+    D2D1::Matrix3x2F currentMatr;
+    dc.ctx->GetTransform(&oTransform);
+    dc.ctx->SetTransform(
+        D2D1::Matrix3x2F::Scale({ calcAnim, calcAnim }, D2D1_POINT_2F(rect.center().x, rect.center().y)));
+    dc.ctx->GetTransform(&currentMatr);
 
-        auto bmp = Latite::getAssets().xIcon.getBitmap();
-        dc.ctx->DrawBitmap(bmp, xRect, 1.f);
+    const float offX = 0.f;
 
-        if (shouldSelect(xRect, cursorPos)) {
-            if (justClicked[0]) {
-                playClickSound();
-                close();
+    // Brand: icon + name above the panel, on its own plate. Every value comes
+    // from Config -> Menu -> Brand / Plate so the whole block can be styled.
+    if (style.brandVisible) {
+        const float brandScale = style.brandScale;
+        const float brandTextSize = 34.f * adaptedScale * brandScale;
+        const float brandOffX = style.brandOffsetX * adaptedScale;
+        const float brandOffY = style.brandOffsetY * adaptedScale;
+        const float brandBottom = rect.top - 8.f * adaptedScale + brandOffY;
+        const float markHeight = brandTextSize * 1.55f;
+        // The caliber icon is a tall portrait (237x563), so size by height.
+        const float markWidth = markHeight * (237.f / 563.f);
+        const float markGap = style.brandIconGap * adaptedScale * brandScale;
+        const float brandTop = brandBottom - markHeight;
+        const float padX = 12.f * adaptedScale * brandScale;
+        const float padY = 7.f * adaptedScale * brandScale;
+        const d2d::Rect markRect { rect.left + padX + brandOffX, brandTop, rect.left + padX + brandOffX + markWidth,
+                                   brandBottom };
+
+        const float nameTop = brandTop + markHeight * 0.16f;
+        const float nameBottom = brandBottom - markHeight * 0.16f;
+
+        // The wordmark is drawn as single glyphs so the tracking can be tuned.
+        const float letterSpacing = style.brandLetterSpacing * adaptedScale * brandScale;
+        const auto brandFont = style.brandCustomFont ? FontSelection::Brand : FontSelection::PrimaryRegular;
+        constexpr const wchar_t* letters[] = { L"C", L"a", L"l", L"i", L"b", L"e", L"r" };
+        float letterWidths[std::size(letters)] = {};
+        float wordWidth = 0.f;
+        for (size_t i = 0; i < std::size(letters); ++i) {
+            letterWidths[i] = dc.getTextSize(letters[i], brandFont, brandTextSize).x;
+            wordWidth += letterWidths[i];
+        }
+        wordWidth += letterSpacing * static_cast<float>(std::size(letters) - 1) + 2.f * adaptedScale;
+
+        const float platePadX = padX * style.plateWidthScale;
+        const float platePadY = padY * style.plateHeightScale;
+        const d2d::Rect textRect { markRect.right + markGap, nameTop, markRect.right + markGap + wordWidth, nameBottom };
+        const d2d::Rect plate { rect.left + brandOffX, brandTop - platePadY, textRect.right + platePadX,
+                                brandBottom + platePadY };
+        const float plateRadius = px(style.plateRadius);
+
+        if (style.plateVisible) {
+            const float feather = style.plateFeather * adaptedScale;
+            const d2d::Color plateColor = style.plateColor;
+            const float ringAlpha = plateColor.a * 0.2f;
+            for (int i = 3; i >= 1; --i) {
+                const float off = feather * (static_cast<float>(i) / 3.f);
+                d2d::Rect r = plate;
+                r.left -= off;
+                r.right += off;
+                r.top -= off;
+                r.bottom += off;
+                dc.fillRoundedRectangle(r, plateColor.asAlpha(ringAlpha), plateRadius + off);
+            }
+            dc.fillRoundedRectangle(plate, plateColor, plateRadius);
+        }
+
+        if (style.brandIcon) {
+            if (auto* bitmap = Latite::getAssets().caliberLogo.getBitmap()) {
+                dc.ctx->DrawBitmap(bitmap, markRect.get(), 0.92f);
             }
         }
 
-        float betw = rect.getWidth() * 0.01795f;
-        if (tab == SETTINGS) {
-            RectF backArrowRect =
-                rtl ? RectF { xRect.right + betw, xRect.top, xRect.right + betw + xWidth, xRect.bottom }
-                    : RectF { xRect.left - betw - xWidth, xRect.top, xRect.left - betw, xRect.bottom };
-            { dc.drawBitmapMirroredX(Latite::getAssets().arrowBackIcon.getBitmap(), backArrowRect, rtl); }
-            if (shouldSelect(backArrowRect, cursorPos)) {
-                if (justClicked[0]) {
-                    playClickSound();
-                    this->tab = MODULES;
-                }
+        // No bold face exists in the font set, so weight is faked by drawing each
+        // glyph a second time at a sub-pixel offset.
+        auto drawBrand = [&](float dx, float dy) {
+            float x = textRect.left + dx;
+            for (size_t i = 0; i < std::size(letters); ++i) {
+                const d2d::Rect glyph { x, textRect.top + dy, x + letterWidths[i] + 2.f * adaptedScale,
+                                        textRect.bottom + dy };
+                dc.drawText(glyph, letters[i], d2d::Color(1.f, 1.f, 1.f, style.brandTextAlpha), brandFont, brandTextSize,
+                            DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+                x += letterWidths[i] + letterSpacing;
             }
-        } else if (tab == MODULES) {
-            RectF hudEditRect;
-            {
-                float hudEditWidth = rect.getWidth() * 0.02851f;
-                float hudEditHeight = rect.getHeight() * 0.04432f;
-                hudEditRect = rtl ? RectF { xRect.right + betw, xRect.bottom - hudEditHeight,
-                                            xRect.right + betw + hudEditWidth, xRect.bottom }
-                                  : RectF { xRect.left - betw - hudEditWidth, xRect.bottom - hudEditHeight,
-                                            xRect.left - betw, xRect.bottom };
+        };
 
-                dc.ctx->DrawBitmap(Latite::getAssets().hudEditIcon.getBitmap(), hudEditRect);
-
-                if (shouldSelect(hudEditRect, cursorPos)) {
-                    setTooltip(LocalizeString::get("client.ui.clickGui.openHudEditor.desc"));
-                    if (justClicked[0]) {
-                        playClickSound();
-                        close();
-                        Latite::getScreenManager().showScreen<HUDEditor>(true);
-                    }
-                }
-            }
-
-            // settings button
-            RectF settingsRect;
-            {
-                float setSize = rect.getWidth() * 0.02745f;
-                settingsRect = rtl ? RectF { hudEditRect.right + betw, hudEditRect.bottom - setSize,
-                                             hudEditRect.right + betw + setSize, hudEditRect.bottom }
-                                   : RectF { hudEditRect.left - betw - setSize, hudEditRect.bottom - setSize,
-                                             hudEditRect.left - betw, hudEditRect.bottom };
-
-                if (shouldSelect(settingsRect, cursorPos)) {
-                    setTooltip(LocalizeString::get("client.ui.clickGui.openSettings.desc"));
-                    if (justClicked[0]) {
-                        playClickSound();
-                        this->tab = SETTINGS;
-                    }
-                }
-
-                dc.ctx->DrawBitmap(Latite::getAssets().cogIcon.getBitmap(), settingsRect);
-            }
-        }
+        const float fauxBold = 0.5f * adaptedScale * brandScale;
+        drawBrand(0.f, 0.f);
+        drawBrand(fauxBold, 0.f);
+        drawBrand(0.f, fauxBold * 0.6f);
     }
 
-    // Search Bar + tabs
-    RectF searchRect {};
+    // Panel: one soft drop shadow, one hairline outline, no heavy border.
     {
-        float gaps = guiWidth * 0.02217f;
-        float gapY = rect.getHeight() * 0.0175f;
+        const float round = px(style.panelRadius);
+        dc.ctx->PushAxisAlignedClip({ 0.f, rect.top, ss.width, ss.height }, D2D1_ANTIALIAS_MODE_ALIASED);
+        for (int i = 3; i >= 1; --i) {
+            const float spread = px(6.f) * static_cast<float>(i);
+            d2d::Rect shadow = rect;
+            shadow.left -= spread * 0.4f;
+            shadow.right += spread * 0.4f;
+            shadow.top += spread * 0.35f;
+            shadow.bottom += spread;
+            dc.fillRoundedRectangle(shadow, d2d::Color(0.f, 0.f, 0.f, 0.055f * static_cast<float>(4 - i)), round);
+        }
+        dc.ctx->PopAxisAlignedClip();
+    }
 
-        // prototype height = 564
+    dc.fillRoundedRectangle(rect, theme.panel, px(style.panelRadius));
+    dc.drawRoundedRectangle(rect, theme.outline, px(style.panelRadius), 1.f,
+                            DrawUtil::OutlinePosition::Inside);
 
-        float searchWidth = guiWidth * 0.25f;
-        float searchHeight = 0.0425f * rect.getHeight();
-        float searchRound = searchHeight * 0.416f;
+    const float bodyTop = rect.top + px(GuiTheme::spaceMd);
+    const float bodyBottom = rect.bottom - px(GuiTheme::spaceMd);
 
-        searchRect = d2d::rectFromStart(rect, offX, logoRect.bottom + gapY, searchWidth, searchHeight, rtl);
-        auto searchCol = d2d::Color::RGB(0x70, 0x70, 0x70).asAlpha(0.28f);
+    // Sidebar: fixed width, slides out when collapsed instead of resizing rows.
+    const float sidebarWidth = px(180.f) * (style.sidebarWidth / 100.f);
+    const float sidebarSlide = (1.f - sidebarAnim) * (sidebarWidth + px(GuiTheme::spaceMd));
+    const RectF sidebarRect { rect.left + px(GuiTheme::spaceMd) - sidebarSlide, bodyTop,
+                              rect.left + px(GuiTheme::spaceMd) - sidebarSlide + sidebarWidth, bodyBottom };
+    sidebarPanelRect = sidebarRect;
 
-        if (shouldSelect(searchRect, cursorPos)) {
-            cursor = Cursor::IBeam;
-            shouldArrow = false;
+    if (sidebarAnim > 0.f) {
+        dc.ctx->PushAxisAlignedClip({ rect.left, bodyTop, rect.right, bodyBottom }, D2D1_ANTIALIAS_MODE_ALIASED);
+        dc.fillRoundedRectangle(sidebarRect, theme.sidebar, px(style.cardRadius));
+
+        updateSelectionAnim(motionDt);
+        drawSelectionIndicator(dc);
+
+        float treeY = sidebarRect.top + px(GuiTheme::spaceSm);
+        const float rowHeight = px(28.f) * style.density;
+        const float indent = px(12.f);
+        selectionTargetValid = false;
+        for (auto& node : tree) {
+            renderTreeNode(dc, node, 0, treeY, sidebarRect, rowHeight, indent, cursorPos);
+        }
+        dc.ctx->PopAxisAlignedClip();
+    }
+
+    // Content area
+    const float contentGap = px(GuiTheme::spaceMd);
+    const RectF contentArea { sidebarRect.right + contentGap,
+                              bodyTop,
+                              rect.right - px(GuiTheme::spaceMd),
+                              bodyBottom };
+    contentAreaRect = contentArea;
+    const float contentWidth = contentArea.getWidth();
+
+    const float toolbarHeight = px(GuiTheme::toolbarHeight);
+    const RectF toolbarRect { contentArea.left, contentArea.top, contentArea.right,
+                              contentArea.top + toolbarHeight };
+    sidebarToggleRect = { toolbarRect.left, toolbarRect.top, toolbarRect.left + toolbarHeight, toolbarRect.bottom };
+
+    {
+        const bool hovered = sidebarToggleRect.contains(cursorPos);
+        dc.fillRoundedRectangle(sidebarToggleRect,
+                                sidebarOpen ? theme.accent.asAlpha(GuiTheme::alphaAccentFill)
+                                            : (hovered ? theme.hover : theme.track),
+                                px(style.controlRadius));
+
+        const float barWidth = toolbarHeight * 0.40f;
+        const float barHeight = std::max(1.5f, toolbarHeight * 0.055f);
+        const float barSpacing = toolbarHeight * 0.13f;
+        const float barLeft = sidebarToggleRect.centerX(barWidth);
+        const float barMiddle = sidebarToggleRect.centerY(barHeight);
+        for (int i = -1; i <= 1; ++i) {
+            const float top = barMiddle + barSpacing * static_cast<float>(i);
+            const float shorten = (i == 0 && !sidebarOpen) ? barWidth * 0.26f : 0.f;
+            dc.fillRoundedRectangle({ barLeft + shorten * 0.5f, top, barLeft + barWidth - shorten * 0.5f,
+                                      top + barHeight },
+                                    theme.mutedAt(sidebarOpen ? 0.95f : 0.72f), barHeight * 0.5f);
         }
 
-        if (justClicked[0]) {
-            if (shouldSelect(searchRect, cursorPos))
-                searchTextBox.setSelected(true);
-            else
-                searchTextBox.setSelected(false);
-        }
-
-        {
-            dc.ctx->SetTarget(shadowBitmap.Get());
-            dc.ctx->Clear();
-
-            dc.ctx->SetTransform(currentMatr);
-
-            D2D1_ROUNDED_RECT rr;
-            rr.radiusX = searchRound;
-            rr.radiusY = searchRound;
-            rr.rect = searchRect.get();
-            rend.getSolidBrush()->SetColor(searchCol.get());
-            dc.ctx->FillRoundedRectangle(rr, rend.getSolidBrush());
-
-            // Shadow
-
-            D2D1::Matrix3x2F matr = D2D1::Matrix3x2F::Translation(5 * adaptedScale, 5 * adaptedScale);
-            affineTransformEffect->SetValue(D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX, matr);
-            shadowEffect->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0.f, 0.f, 0.f, 0.4f));
-            shadowEffect->SetValue(D2D1_SHADOW_PROP_OPTIMIZATION, D2D1_SHADOW_OPTIMIZATION_SPEED);
-
-            shadowEffect->SetInput(0, shadowBitmap.Get());
-            compositeEffect->SetInputEffect(0, affineTransformEffect);
-            compositeEffect->SetInput(1, shadowBitmap.Get());
-            {
-                std::wstring searchStr = L"";
-                if (searchTextBox.getText().empty() && !searchTextBox.isSelected()) {
-                    if (this->tab == SETTINGS) {
-                        searchStr += LocalizeString::get("client.ui.clickGui.searchSettings.name").value();
-                    } else if (this->tab == MODULES) {
-                        searchStr += LocalizeString::get("client.ui.clickGui.search.name").value();
-                    }
-                } else {
-                    searchStr = searchTextBox.getText();
-                }
-                Vec2 ts = dc.getTextSize(searchTextBox.getText().substr(0, searchTextBox.getCaretLocation()),
-                                         Renderer::FontSelection::PrimaryRegular, searchRect.getHeight() / 2.f);
-                RectF textSearchRect =
-                    rtl ? RectF { searchRect.left + 5.f, searchRect.top,
-                                  searchRect.right - 5.f - searchRect.getHeight(), searchRect.bottom }
-                        : RectF { searchRect.left + 5.f + searchRect.getHeight(), searchRect.top,
-                                  searchRect.right - 5.f, searchRect.bottom };
-                float blinkerX = rtl ? textSearchRect.right - ts.x - 2.f : textSearchRect.left + ts.x;
-                d2d::Rect blinkerRect = { blinkerX, searchRect.top + 3.f, blinkerX + 2.f, searchRect.bottom - 3.f };
-                if (searchTextBox.isSelected() && searchTextBox.shouldBlink())
-                    dc.fillRectangle(blinkerRect, d2d::Color::RGB(0xB9, 0xB9, 0xB9));
-                dc.drawSingleLineFitted(textSearchRect, searchStr, d2d::Color::RGB(0xB9, 0xB9, 0xB9),
-                                        FontSelection::PrimaryRegular, searchRect.getHeight() / 2.f,
-                                        DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
-                RectF searchIconRect =
-                    rtl ? RectF { searchRect.right - searchRect.getHeight() + 3.f, searchRect.top + 6.f,
-                                  searchRect.right - 10.f, searchRect.top + searchRect.getHeight() - 6.f }
-                        : RectF { searchRect.left + 10.f, searchRect.top + 6.f,
-                                  searchRect.left - 3.f + searchRect.getHeight(),
-                                  searchRect.top + searchRect.getHeight() - 6.f };
-                dc.ctx->DrawBitmap(Latite::getAssets().searchIcon.getBitmap(), searchIconRect);
-            }
-
-            dc.ctx->SetTarget(myBitmap);
-        }
-
-        if (tab == SETTINGS) {
-            // actual settings
-            auto& settings = Latite::getSettings();
-            std::wstring settingSearch = lowercase(searchTextBox.getText());
-
-            float settingWidth = rect.getWidth() / 3.f;
-            float padToSettings = 0.04787f * rect.getHeight();
-            float settingRowHeight = rect.getWidth() * setting_height_relative;
-            float settingsBottom = rect.bottom - settingRowHeight * 1.3f;
-            auto hasSettingRoom = [settingsBottom, settingRowHeight](Vec2 const& settingPos) {
-                return settingPos.y + settingRowHeight <= settingsBottom;
-            };
-            float startColumnX = d2d::logicalColumnX(rect, offX, settingWidth, rtl);
-            // float settings
-            Vec2 setPos = { startColumnX, searchRect.bottom + padToSettings };
-            {
-                // go through all float settings
-                settings.forEach([&](std::shared_ptr<Setting> set) {
-                    if (hasSettingRoom(setPos)) {
-                        if (set->visible && settingMatchesSearch(set.get(), settingSearch) &&
-                            set->shouldRender(settings) &&
-                            set->value->index() ==
-                                (size_t)Setting::Type::Float /* || set->value->index() == Setting::Type::Int*/) {
-                            setPos.y = drawSetting(set.get(), &settings, setPos, dc, settingWidth, 0.35f) +
-                                       (setting_height_relative * rect.getHeight());
-                        }
-                    }
-                });
-            }
-
-            // key/enum settings
-            setPos.y += padToSettings;
-            {
-                // go through all enum settings
-                settings.forEach([&](std::shared_ptr<Setting> set) {
-                    if (hasSettingRoom(setPos)) {
-                        if (set->visible && settingMatchesSearch(set.get(), settingSearch) &&
-                            set->shouldRender(settings) &&
-                            (set->value->index() == (size_t)Setting::Type::Key ||
-                             set->value->index() == (size_t)Setting::Type::Enum ||
-                             set->value->index() == (size_t)Setting::Type::Color ||
-                             set->value->index() == (size_t)Setting::Type::Text)) {
-                            setPos.y = drawSetting(set.get(), &settings, setPos, dc, settingWidth) +
-                                       (setting_height_relative * rect.getHeight());
-                        }
-                    }
-                });
-            }
-
-            // bool settings
-            setPos = { d2d::logicalColumnX(rect, rect.getWidth() * (1.3f / 3.f), settingWidth, rtl),
-                       searchRect.bottom + padToSettings };
-            {
-                // go through all bool settings
-                settings.forEach([&](std::shared_ptr<Setting> set) {
-                    if (hasSettingRoom(setPos)) {
-                        if (set->visible && settingMatchesSearch(set.get(), settingSearch) &&
-                            set->shouldRender(settings) &&
-                            set->value->index() ==
-                                (size_t)Setting::Type::Bool /* || set->value->index() == Setting::Type::Enum*/) {
-                            setPos.y = drawSetting(set.get(), &settings, setPos, dc, settingWidth) +
-                                       (setting_height_relative * rect.getHeight());
-                        }
-                    }
-                });
-            }
-        } else if (tab == MODULES) {
-            // all, game, hud, etc buttons
-            static std::vector<std::tuple<std::string, ClickGUI::ModTab, d2d::Color, float>> modTabs = {
-                { "client.ui.clickGui.tab.all.name", ALL, searchCol, 0.f },
-                { "client.ui.clickGui.tab.game.name", GAME, searchCol, 0.f },
-                { "client.ui.clickGui.tab.hud.name", HUD, searchCol, 0.f },
-                { "client.ui.clickGui.tab.plugins.name", SCRIPT, searchCol, 0.f }
-            };
-
-            float nodeWidth = guiWidth * 0.083f;
-
-            RectF nodeRect = rtl ? RectF { searchRect.left - gaps - nodeWidth, searchRect.top, searchRect.left - gaps,
-                                           searchRect.bottom }
-                                 : RectF { searchRect.right + gaps, searchRect.top, searchRect.right + gaps + nodeWidth,
-                                           searchRect.bottom };
-            float pressDownHeight = searchRect.getHeight() / 10.f;
-
-            for (auto& pair : modTabs) {
-                RectF renderTabRect = nodeRect;
-
-                float pressDownTranslate = pressDownHeight * std::get<3>(pair);
-                renderTabRect = renderTabRect.translate(0.f, pressDownTranslate);
-
-                bool contains = shouldSelect(renderTabRect, cursorPos);
-                std::get<2>(pair) = util::LerpColorState(std::get<2>(pair), searchCol + 0.2f, searchCol, contains);
-
-                if (justClicked[0] && contains) {
-                    this->modTab = std::get<1>(pair);
-                    playClickSound();
-                    scroll = 0.f;
-                }
-
-                std::get<3>(pair) = std::lerp(
-                    std::get<3>(pair), ((contains && mouseButtons[0]) || modTab == std::get<1>(pair)) ? 1.f : 0.f,
-                    Latite::getRenderer().getDeltaTime() / 5.f);
-
-                contains = shouldSelect(renderTabRect, cursorPos);
-
-                if (pressDownTranslate < 0.01f) dc.ctx->SetTarget(shadowBitmap.Get());
-                D2D1_ROUNDED_RECT rr {};
-                rr.radiusX = searchRound;
-                rr.radiusY = searchRound;
-                rr.rect = renderTabRect.get();
-                auto solidBrush = rend.getSolidBrush();
-                if (this->modTab == std::get<1>(pair)) {
-                    solidBrush->SetColor((std::get<2>(pair) - 0.1f).get());
-                } else {
-                    solidBrush->SetColor(std::get<2>(pair).get());
-                }
-                dc.ctx->FillRoundedRectangle(rr, rend.getSolidBrush());
-
-                float baseColor = 1.f - (0.1f * std::get<3>(pair));
-                dc.drawSingleLineFitted(renderTabRect, LocalizeString::get(std::get<0>(pair)),
-                                        { baseColor, baseColor, baseColor, 0.8f }, FontSelection::PrimaryRegular,
-                                        nodeRect.getHeight() / 2.f, DWRITE_TEXT_ALIGNMENT_CENTER,
-                                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                dc.ctx->SetTarget(myBitmap);
-
-                auto oWidth = nodeRect.getWidth() + gaps;
-                nodeRect.left += rtl ? -oWidth : oWidth;
-                nodeRect.right += rtl ? -oWidth : oWidth;
-            }
+        if (justClicked[0] && hovered) {
+            Latite::get().setSidebarOpen(!sidebarOpen);
+            playClickSound();
         }
     }
 
-    // Panels
-    if (this->tab == MODULES) {
-        auto modulePad = guiWidth * 0.0317f;
-        int numMods = 3;
-        float modBetwPad = modulePad / 2.f;
-        float totalPad = (modBetwPad * 2.f) + modulePad * 2.f;
-        float modWidth = (guiWidth - totalPad) / numMods;
-        float modHeight = 0.08F * rect.getHeight();
-        float padFromSearchBar = 0.034F * rect.getHeight();
+    const float searchLeft = sidebarToggleRect.right + px(GuiTheme::spaceSm);
+    const RectF searchRect { searchLeft, toolbarRect.top, searchLeft + contentWidth * 0.36f, toolbarRect.bottom };
+    const float searchRound = px(style.controlRadius);
 
-        float xStart = rtl ? rect.right - modulePad - modWidth : rect.left + modulePad;
-        float x = xStart;
-        float y = searchRect.bottom + padFromSearchBar;
-        float modStartTop = y;
+    if (searchRect.contains(cursorPos)) {
+        cursor = Cursor::IBeam;
+        shouldArrow = false;
+    }
 
-        dc.ctx->PushAxisAlignedClip({ rect.left, y, rect.right, rect.bottom }, D2D1_ANTIALIAS_MODE_ALIASED);
-        modClip = { rect.left, y, rect.right, rect.bottom };
+    if (justClicked[0]) {
+        searchTextBox.setSelected(shouldSelect(searchRect, cursorPos));
+    }
 
-        y -= this->lerpScroll;
-
-        this->scroll = std::clamp(scroll, 0.f, scrollMax);
-
-        lerpScroll = std::lerp(lerpScroll, scroll, Latite::getRenderer().getDeltaTime() / 5.f);
-
-        std::vector<std::reference_wrapper<ModuleLike>> displayedModLikes;
-
-        // filter what mods get actually displayed (search box / selected category tab), put them in displayedModLikes
-
-        auto moduleSearch = lowercase(searchTextBox.getText());
-        if (moduleSearch != lastModuleSearch) {
-            lastModuleSearch = moduleSearch;
-            scroll = 0.f;
-            lerpScroll = 0.f;
-            draggingScrollbar = false;
+    dc.fillRoundedRectangle(searchRect, theme.track, searchRound);
+    {
+        std::wstring searchStr;
+        if (searchTextBox.getText().empty() && !searchTextBox.isSelected()) {
+            searchStr = LocalizeString::get("client.ui.clickGui.search.name").value();
+            if (searchStr.empty()) searchStr = L"Search";
+        } else {
+            searchStr = searchTextBox.getText();
         }
 
-        for (auto& mod : mods) {
-            if (moduleSearch.empty()) {
-                if (modTab == ALL) {
-                    if (!mod.mod) continue;
-                } else if (modTab == GAME) {
-                    if (!mod.mod || mod.mod->getCategory() == Module::HUD) continue;
-                } else if (modTab == HUD) {
-                    if (!mod.mod || !mod.mod->isHud()) continue;
-                } else if (modTab == SCRIPT) {
-                    if (!mod.isMarketScript) continue;
-                }
-            } else {
-                bool matches = containsSearch(mod.name, moduleSearch) ||
-                               containsSearch(mod.description, moduleSearch) ||
-                               containsSearch(mod.pluginAuthor, moduleSearch);
-                if (mod.mod) matches = matches || containsSearch(util::StrToWStr(mod.mod->name()), moduleSearch);
-                if (!matches) continue;
-            }
+        const float textSize = px(12.f);
+        const float iconSize = searchRect.getHeight() * 0.40f;
+        const RectF searchIconRect { searchRect.left + px(GuiTheme::spaceSm),
+                                     searchRect.centerY(iconSize),
+                                     searchRect.left + px(GuiTheme::spaceSm) + iconSize,
+                                     searchRect.centerY(iconSize) + iconSize };
 
-            displayedModLikes.emplace_back(mod);
+        const Vec2 ts = dc.getTextSize(searchTextBox.getText().substr(0, searchTextBox.getCaretLocation()),
+                                       FontSelection::PrimaryRegular, textSize);
+        const RectF textSearchRect { searchIconRect.right + px(GuiTheme::spaceXs), searchRect.top,
+                                     searchRect.right - px(GuiTheme::spaceSm), searchRect.bottom };
+        const float blinkerX = textSearchRect.left + ts.x;
+        const d2d::Rect blinkerRect { blinkerX, searchRect.top + px(6.f), blinkerX + std::max(1.f, px(1.5f)),
+                                      searchRect.bottom - px(6.f) };
+        if (searchTextBox.isSelected() && searchTextBox.shouldBlink())
+            dc.fillRectangle(blinkerRect, theme.accent);
+
+        dc.drawSingleLineFitted(textSearchRect, searchStr,
+                                theme.mutedAt(searchStr == searchTextBox.getText() ? GuiTheme::alphaText
+                                                                                  : GuiTheme::alphaTextMuted),
+                                FontSelection::PrimaryRegular, textSize, DWRITE_TEXT_ALIGNMENT_LEADING,
+                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+        if (auto* icon = Latite::getAssets().searchIcon.getBitmap()) {
+            dc.ctx->DrawBitmap(icon, searchIconRect.get(), 0.55f);
+        }
+    }
+
+    GuiNode* node = selectedNode();
+    if (!node) {
+        // Nothing selected yet, fall back to the first available leaf.
+        if (auto* fallback = findNode(tree, "modules.game")) {
+            selectNode(fallback->id);
+            node = fallback;
+        }
+    }
+
+    const bool fuzzyEnabled = Latite::get().getFuzzySearch();
+    const RectF fuzzyRect { searchRect.right + px(GuiTheme::spaceSm), searchRect.top,
+                            searchRect.right + px(GuiTheme::spaceSm) + px(58.f), searchRect.bottom };
+    {
+        const bool hovered = fuzzyRect.contains(cursorPos);
+        dc.fillRoundedRectangle(
+            fuzzyRect,
+            fuzzyEnabled ? theme.accent.asAlpha(GuiTheme::alphaAccentFill) : (hovered ? theme.hover : theme.track),
+            searchRound);
+        dc.drawSingleLineFitted(fuzzyRect, L"Fuzzy",
+                                theme.mutedAt(fuzzyEnabled ? GuiTheme::alphaText : GuiTheme::alphaTextMuted),
+                                FontSelection::PrimaryRegular, px(11.f), DWRITE_TEXT_ALIGNMENT_CENTER,
+                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (justClicked[0] && hovered) {
+            Latite::get().setFuzzySearch(!fuzzyEnabled);
+            playClickSound();
+        }
+    }
+
+    if (node) {
+        // Config is always a single column so grouped settings stay adjacent.
+        // Layout only affects module tiles; settings pages are always a column.
+        if (node->kind == NodeKind::ModuleGroup || node->kind == NodeKind::HudGroup) {
+            const RectF selectorBounds { fuzzyRect.right, toolbarRect.top, contentArea.right, toolbarRect.bottom };
+            renderLayoutSelector(dc, selectorBounds, *node, cursorPos);
         }
 
-        std::ranges::sort(displayedModLikes, ModuleLike::isLess);
+        const RectF itemRegion { contentArea.left, toolbarRect.bottom + px(GuiTheme::spaceMd), contentArea.right,
+                                 contentArea.bottom };
+        itemsRegionRect = itemRegion;
 
-        int i = 0;
-        int row = 1;
-        int column = 1;
+        modClip = itemRegion;
+        dc.ctx->PushAxisAlignedClip(itemRegion.get(), D2D1_ANTIALIAS_MODE_ALIASED);
 
-        std::array<float, 3> columnOffs = { 0.f, 0.f, 0.f };
+        // Switching nodes: content slides in from the side instead of cutting.
+        D2D1::Matrix3x2F contentTransform;
+        dc.ctx->GetTransform(&contentTransform);
+        dc.ctx->SetTransform(contentTransform * D2D1::Matrix3x2F::Translation((1.f - contentAnim) * px(14.f), 0.f));
+        renderItems(dc, *node, itemRegion, cursorPos);
+        dc.ctx->SetTransform(contentTransform);
 
-        // modules
-        scrollMax = 0.f;
-
-        for (auto& modLikeRef : displayedModLikes) {
-            auto& mod = modLikeRef.get();
-
-            Vec2 pos = { x, y + columnOffs[i] };
-            RectF modRect = { pos.x, pos.y, pos.x + modWidth, pos.y + modHeight };
-
-            if (jumpModule.has_value() && mod.mod && mod.mod->name() == *jumpModule) {
-                scroll = pos.y - modStartTop;
-                mod.isExtended = true;
-            }
-
-            float maxHoverOffset = modRect.getHeight() / 10.f;
-            modRect = modRect.translate(0.f, -(maxHoverOffset * mod.lerpHover));
-            RectF modRectActual = modRect;
-
-            if (mod.modRect.has_value()) {
-                if (mod.modRect->bottom < rect.top || mod.modRect->top > rect.bottom) {
-                    mod.modRect->setPos({ 0.f, pos.y });
-                    goto end;
-                }
-            }
-
-            {
-                float textHeight = 0.4f * modHeight;
-                float rlBounds = modWidth * 0.04561f;
-
-                // toggle width/height
-
-                float togglePad = modHeight * 0.249f;
-                float toggleWidth = modWidth * 0.143f;
-
-                RectF toggleRect = rtl ? RectF { modRect.left + togglePad, modRect.top + togglePad,
-                                                 modRect.left + togglePad + toggleWidth, modRect.bottom - togglePad }
-                                       : RectF { modRect.right - togglePad - toggleWidth, modRect.top + togglePad,
-                                                 modRect.right - togglePad, modRect.bottom - togglePad };
-
-                // module settings calculations
-                dc.ctx->SetTarget(auxiliaryBitmap.Get());
-                bool renderExtended = mod.mod && mod.lerpArrowRot < 0.995f;
-                if (renderExtended) {
-                    // clipped section
-                    {
-                        dc.ctx->Clear();
-
-                        float textSizeDesc = textHeight * 0.72f;
-                        float descTextPad = textSizeDesc / 3.f;
-                        std::wstring resetText = LocalizeString::get("client.ui.clickGui.reset.name");
-                        float resetTextSize = toggleRect.getHeight() * 0.55f;
-                        float resetPadX = toggleRect.getHeight() * 0.4f;
-                        float measuredResetWidth =
-                            dc.getTextSize(resetText, Renderer::FontSelection::PrimaryRegular, resetTextSize, false,
-                                           false, Vec2 { 10000.f, 10000.f })
-                                .x +
-                            resetPadX * 2.f;
-                        float resetWidth =
-                            std::min(std::max(measuredResetWidth, toggleRect.getWidth()), modWidth * 0.36f);
-                        RectF resetRect =
-                            rtl ? RectF { modRect.left + rlBounds, modRect.bottom, modRect.left + rlBounds + resetWidth,
-                                          modRect.bottom + toggleRect.getHeight() }
-                                : RectF { modRect.right - rlBounds - resetWidth, modRect.bottom,
-                                          modRect.right - rlBounds, modRect.bottom + toggleRect.getHeight() };
-                        float descResetGap = toggleRect.getHeight() * 0.45f;
-                        RectF descTextRect =
-                            rtl ? RectF { resetRect.right + descResetGap, modRect.bottom, modRect.right - rlBounds,
-                                          modRect.bottom + textSizeDesc + descTextPad }
-                                : RectF { modRect.left + rlBounds, modRect.bottom, resetRect.left - descResetGap,
-                                          modRect.bottom + textSizeDesc + descTextPad };
-                        descTextRect.bottom =
-                            descTextRect.top +
-                            dc.getMeasuredTextHeight(descTextRect, mod.description,
-                                                     Renderer::FontSelection::PrimaryRegular, textSizeDesc, 4.f) +
-                            descTextPad;
-                        modRectActual.bottom = std::max(descTextRect.bottom, resetRect.bottom);
-
-                        dc.drawWrappedTextClipped(descTextRect, mod.description, d2d::Color(1.f, 1.f, 1.f, 0.57f),
-                                                  FontSelection::PrimaryRegular, textSizeDesc);
-
-                        {
-                            // Reset Button
-                            dc.drawRoundedRectangle(resetRect, d2d::Color::RGB(0xFB, 0x36, 0x36),
-                                                    resetRect.getHeight() * (0.223f), 0.5f,
-                                                    DrawUtil::OutlinePosition::Inside);
-
-                            dc.drawSingleLineFitted(resetRect, resetText, d2d::Color::RGB(0xFB, 0x36, 0x36),
-                                                    Renderer::FontSelection::PrimaryRegular, resetTextSize,
-                                                    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-
-                            if (resetRect.contains(cursorPos) && justClicked[0]) {
-                                mod.mod->settings->forEach([&](std::shared_ptr<Setting> set) {
-                                    *set->value = set->defaultValue;
-                                    // std::visit([set](auto& obj) {
-                                    //	static_assert(false, "");
-                                    //	obj = std::get<std::remove_reference_t<decltype(obj)>>(set->defaultValue);
-                                    //	}, *set->value);
-                                    // });
-                                });
-                            }
-                        }
-
-                        float padToSetting = 0.014184f * rect.getHeight();
-
-                        modRectActual.bottom += padToSetting;
-                        mod.mod->settings->forEach([&](std::shared_ptr<Setting> set) {
-                            if (set->visible) {
-                                if (modRectActual.bottom <= rect.bottom) {
-                                    if (set->shouldRender(*mod.mod->settings.get())) {
-                                        float newY = drawSetting(set.get(), mod.mod->settings.get(),
-                                                                 { descTextRect.left, modRectActual.bottom }, dc,
-                                                                 descTextRect.getWidth(), 0.25f);
-                                        modRectActual.bottom =
-                                            (newY - modRectActual.bottom) > 2.f
-                                                ? (newY + setting_height_relative * rect.getHeight() * 1.6f)
-                                                : modRectActual.bottom;
-                                    }
-                                }
-                            }
-                        });
-
-                        if (mod.mod->isHud() && static_cast<HUDModule*>(mod.mod.get())->isShowPreview()) {
-                            auto rMod = static_cast<HUDModule*>(mod.mod.get());
-
-                            RectF box = { modRectActual.left, modRectActual.bottom, modRectActual.right,
-                                          modRectActual.bottom + mod.previewSize.y };
-
-                            Vec2 drawPos = box.center(mod.previewSize);
-                            D2D1::Matrix3x2F oTrans;
-
-                            dc.ctx->GetTransform(&oTrans);
-                            dc.ctx->SetTransform(D2D1::Matrix3x2F::Scale(1.f, 1.f) *
-                                                 D2D1::Matrix3x2F::Translation(drawPos.x, drawPos.y));
-                            rMod->render(dc, true, false);
-                            mod.previewSize = rMod->getRectNonScaled().getSize();
-                            dc.ctx->SetTransform(oTrans);
-                            modRectActual.bottom += box.getHeight() * 1.25f;
-                        }
-                    }
-                }
-                dc.ctx->SetTarget(myBitmap);
-
-                if (renderExtended) {
-                    modRectActual.bottom =
-                        (modRect.bottom + (modRectActual.getHeight() - modRect.getHeight()) * (1.f - mod.lerpArrowRot));
-                    RectF clipRect = modRectActual;
-                    clipRect.left -= 10.f;
-                    clipRect.right += 10.f;
-                    dc.ctx->PushAxisAlignedClip(clipRect.get(), D2D1_ANTIALIAS_MODE_ALIASED);
-                }
-
-                dc.fillRoundedRectangle(modRectActual, d2d::Color::RGB(0x44, 0x44, 0x44).asAlpha(0.22f),
-                                        .22f * modHeight);
-                dc.drawRoundedRectangle(modRectActual, accentColor.asAlpha(1.f * mod.lerpToggle), .22f * modHeight, 1.f,
-                                        DrawUtil::OutlinePosition::Inside);
-                ;
-                if (renderExtended) {
-                    dc.ctx->DrawBitmap(auxiliaryBitmap.Get());
-                    dc.ctx->PopAxisAlignedClip();
-                }
-
-                // text
-                auto textRect = modRect;
-                if (rtl) {
-                    textRect.right -= modRect.getWidth() / 6.f;
-                } else {
-                    textRect.left += modRect.getWidth() / 6.f;
-                }
-
-                if (mod.isMarketScript) {
-                    float authorTextSize = modRect.getHeight() * 0.45f;
-                    textRect.bottom -= authorTextSize;
-
-                    auto authorRect = textRect;
-                    authorRect.top = textRect.bottom;
-                    authorRect.bottom = modRect.bottom;
-
-                    dc.drawSingleLineFitted(
-                        authorRect,
-                        util::FormatWString(LocalizeString::get("client.ui.clickGui.pluginAuthor.name"),
-                                            { mod.pluginAuthor }),
-                        d2d::Color(1.f, 1.f, 1.f, 0.57f), FontSelection::PrimarySemilight,
-                        authorRect.getHeight() * 0.7f, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-                }
-
-                float toggleNameMargin = modWidth * 0.018f;
-
-                // Make the text end before the toggle rectangle
-                if (rtl) {
-                    textRect.left = toggleRect.right + toggleNameMargin;
-                } else {
-                    textRect.right = toggleRect.left - toggleNameMargin;
-                }
-                dc.drawWrappedTextClipped(textRect, mod.name, { 1.f, 1.f, 1.f, 1.f }, FontSelection::PrimaryLight,
-                                          textHeight, DWRITE_TEXT_ALIGNMENT_LEADING,
-                                          mod.isMarketScript ? DWRITE_PARAGRAPH_ALIGNMENT_FAR
-                                                             : DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-
-                // toggle
-
-                if (mod.mod) {
-                    if (mod.mod->shouldHoldToToggle()) {
-                        d2d::Color color = d2d::Color::RGB(0xD9, 0xD9, 0xD9, 30);
-
-                        dc.fillRoundedRectangle(toggleRect, color, toggleRect.getHeight() / 4.f);
-                        dc.drawSingleLineFitted(toggleRect, util::StrToWStr(util::KeyToString(mod.mod->getKeybind())),
-                                                { 1.f, 1.f, 1.f, 1.f }, Renderer::FontSelection::PrimaryRegular,
-                                                toggleRect.getHeight() / 2.f, DWRITE_TEXT_ALIGNMENT_CENTER,
-                                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-
-                        if (this->shouldSelect(toggleRect, cursorPos)) {
-                            setTooltip(LocalizeString::get("client.ui.clickGui.enableWithKeybind.desc"));
-                        }
-
-                    } else if (!mod.mod->isToggleable()) {
-                        bool selectAction = this->shouldSelect(toggleRect, cursorPos);
-                        if (selectAction && justClicked[0]) {
-                            mod.mod->setEnabled(true);
-                            playClickSound();
-                        }
-
-                        d2d::Color actionColor = selectAction ? accentColor : d2d::Color::RGB(0xD9, 0xD9, 0xD9, 30);
-                        dc.fillRoundedRectangle(toggleRect, actionColor, toggleRect.getHeight() * 0.25f);
-                        dc.drawSingleLineFitted(toggleRect, L"Open", { 1.f, 1.f, 1.f, 1.f },
-                                                Renderer::FontSelection::PrimaryRegular, toggleRect.getHeight() * 0.45f,
-                                                DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                    } else {
-                        bool selecToggle = this->shouldSelect(toggleRect, cursorPos);
-                        if (selecToggle) {
-                            if (justClicked[0]) {
-                                mod.mod->setEnabled(!mod.mod->isEnabled());
-                                playClickSound();
-                            }
-                        }
-                        static auto offCol = d2d::Color(mod.toggleColorOff);
-
-                        mod.toggleColorOn =
-                            util::LerpColorState(mod.toggleColorOn, accentColor + 0.2f, accentColor, selecToggle);
-                        mod.toggleColorOff =
-                            util::LerpColorState(mod.toggleColorOff, offCol + 0.2f, offCol, selecToggle);
-
-                        // float aTogglePadY = toggleRect.getHeight() * 0.15f;
-                        float radius = toggleRect.getHeight() * 0.35f;
-                        float circleOffs = toggleWidth * 0.27f;
-
-                        dc.fillRoundedRectangle(toggleRect,
-                                                mod.mod->isEnabled() ? mod.toggleColorOn : mod.toggleColorOff,
-                                                toggleRect.getHeight() / 2.f);
-                        Vec2 center { rtl ? toggleRect.right - circleOffs : toggleRect.left + circleOffs,
-                                      toggleRect.centerY() };
-                        Vec2 center2 = center;
-                        center2.x = rtl ? toggleRect.left + circleOffs : toggleRect.right - circleOffs;
-                        float onDist = center2.x - center.x;
-
-                        mod.lerpToggle = std::lerp(mod.lerpToggle, mod.mod->isEnabled() ? 1.f : 0.f,
-                                                   Latite::getRenderer().getDeltaTime() * 0.3f);
-
-                        center.x += onDist * mod.lerpToggle;
-
-                        dc.brush->SetColor(d2d::Color(0xB9, 0xB9, 0xB9).get());
-                        dc.ctx->FillEllipse(D2D1::Ellipse({ center.x, center.y }, radius, radius), dc.brush);
-                    }
-                }
-
-                RectF arrowRc = rtl ? RectF { modRect.right - modRect.getHeight() * 0.70f,
-                                              modRect.top + (modRect.getHeight() * 0.4f),
-                                              modRect.right - (modRect.getHeight() * 0.4f),
-                                              modRect.bottom - modRect.getHeight() * 0.4f }
-                                    : RectF { modRect.left + (modRect.getHeight() * 0.4f),
-                                              modRect.top + (modRect.getHeight() * 0.4f),
-                                              modRect.left + modRect.getHeight() * 0.70f,
-                                              modRect.bottom - modRect.getHeight() * 0.4f };
-                // arrow
-                if (mod.mod) {
-                    if (this->shouldSelect(modRect, cursorPos) && !shouldSelect(toggleRect, cursorPos)) {
-                        if (justClicked[0]) {
-                            mod.isExtended = !mod.isExtended;
-                            // playClickSound();
-                        }
-                    }
-
-                    D2D1::Matrix3x2F oMatr;
-                    dc.ctx->GetTransform(&oMatr);
-                    float toLerp = mod.isExtended ? 0.f : 1.f;
-                    dc.ctx->SetTransform(D2D1::Matrix3x2F::Rotation((1.f - mod.lerpArrowRot) * 180.f,
-                                                                    { arrowRc.centerX(), arrowRc.centerY() }) *
-                                         oMatr);
-                    mod.lerpArrowRot = std::lerp(mod.lerpArrowRot, toLerp, Latite::getRenderer().getDeltaTime() * 0.3f);
-                    // icon
-                    dc.ctx->DrawBitmap(Latite::getAssets().arrowIcon.getBitmap(), arrowRc.get());
-                    dc.ctx->SetTransform(oMatr);
-                } else if (mod.isMarketScript) {
-                    if (shouldSelect(modRect, cursorPos)) {
-                        setTooltip(mod.description);
-                    }
-
-                    auto installUpdateRect = toggleRect;
-                    // make it twice as wide as the toggle rect
-                    if (rtl) {
-                        installUpdateRect.right = installUpdateRect.left + installUpdateRect.getWidth() * 1.5f;
-                    } else {
-                        installUpdateRect.left = installUpdateRect.right - installUpdateRect.getWidth() * 1.5f;
-                    }
-
-                    auto documentIconBitmap = Latite::getAssets().document.getBitmap();
-                    auto bitmapSize = documentIconBitmap->GetPixelSize();
-
-                    // we can't directly use the arrow rect because the height to width ratio of the document icon is
-                    // different (need it to not look stretched) height/width * width = height
-                    auto documentRect = arrowRc;
-                    float newWidth = arrowRc.getWidth() * 1.5f;
-                    documentRect.left = documentRect.centerX(newWidth);
-                    documentRect.right = documentRect.centerX(newWidth) + newWidth;
-                    auto heightByWidth = static_cast<float>(bitmapSize.height) / static_cast<float>(bitmapSize.width);
-                    auto height = heightByWidth * arrowRc.getWidth();
-
-                    float heightCenter = documentRect.centerY();
-                    documentRect.top = heightCenter - height / 2.f;
-                    documentRect.bottom = heightCenter + height / 2.f;
-
-                    // draw the icon
-                    dc.ctx->DrawBitmap(documentIconBitmap, documentRect.get());
-
-                    auto selecting = shouldSelect(installUpdateRect, cursorPos);
-                    if (selecting && justClicked[0] && !mod.pluginInstalled) {
-                        auto result = PluginManager::installScript(mod.pluginId);
-                        if (!result.has_value()) {
-                            auto& error = result.error();
-                            Latite::getNotifications().push(util::StrToWStr(error));
-                        } else {
-                            shouldRebuildModLikes = true;
-                        }
-                    }
-
-                    mod.toggleColorOn =
-                        util::LerpColorState(mod.toggleColorOn, accentColor + 0.2f, accentColor, selecting);
-                    // draw install/update box
-                    dc.fillRoundedRectangle(installUpdateRect,
-                                            mod.pluginInstalled ? mod.toggleColorOff : mod.toggleColorOn,
-                                            installUpdateRect.getHeight() / 4.f);
-                    dc.drawSingleLineFitted(
-                        installUpdateRect,
-                        mod.pluginInstalled ? LocalizeString::get("client.ui.clickGui.installed.name")
-                                            : LocalizeString::get("client.ui.clickGui.install.name"),
-                        d2d::Colors::WHITE, FontSelection::PrimaryLight, installUpdateRect.getHeight() / 2.f,
-                        DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                }
-            }
-        end:
-            columnOffs[i] += modRectActual.getHeight() - modRect.getHeight();
-            // set mod rect
-            mod.modRect = modRectActual;
-
-            mod.lerpHover = std::lerp(mod.lerpHover, shouldSelect(modRectActual, cursorPos) ? 1.f : 0.f,
-                                      Latite::getRenderer().getDeltaTime() / 5.f);
-
-            // scrolling max
-            float scrollYNew = std::max(0.f, (modRectActual.bottom + padFromSearchBar) - rect.bottom) + lerpScroll;
-            if (scrollYNew > scrollMax) scrollMax = scrollYNew;
-            if (i >= (numMods - 1)) {
-                i = 0;
-                row++;
-                column = 0;
-                y += modRect.getHeight() + padFromSearchBar;
-                x = xStart;
-                continue;
-            } else {
-                x += (rtl ? -1.f : 1.f) * (modBetwPad + modWidth);
-                column++;
-            }
-            i++;
+        // Pinned group label, drawn over the rows after they scroll.
+        if (!stickyHeader.empty()) {
+            const float headerHeight = px(22.f);
+            const d2d::Rect headerRect { itemRegion.left, itemRegion.top, itemRegion.right,
+                                         itemRegion.top + headerHeight };
+            dc.fillRectangle(headerRect, theme.panel);
+            dc.drawSingleLineFitted(headerRect, stickyHeader, theme.mutedAt(GuiTheme::alphaTextMuted),
+                                    FontSelection::PrimaryRegular, px(11.f), DWRITE_TEXT_ALIGNMENT_LEADING,
+                                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         }
 
         dc.ctx->PopAxisAlignedClip();
-
-        if (scrollMax > 0.f) {
-            float trackWidth = 4.f * adaptedScale;
-            d2d::Rect visibleListRect { rect.left, modStartTop, rect.right, rect.bottom };
-            float trackX = rtl ? rect.left + (modulePad * 0.5f) - trackWidth : rect.right - (modulePad * 0.5f);
-            d2d::Rect track { trackX, visibleListRect.top, trackX + trackWidth, visibleListRect.bottom };
-            float thumbHeight = std::max(24.f * adaptedScale,
-                                         visibleListRect.getHeight() *
-                                             (visibleListRect.getHeight() / (visibleListRect.getHeight() + scrollMax)));
-            float thumbY = track.top + ((track.getHeight() - thumbHeight) * (scroll / scrollMax));
-            scrollbarTrackRect = track;
-            scrollbarThumbRect = { track.left, thumbY, track.right, thumbY + thumbHeight };
-            if (!colorPicker.setting && justClicked[0] && scrollbarTrackRect.contains(cursorPos)) {
-                draggingScrollbar = true;
-                if (scrollbarThumbRect.contains(cursorPos)) {
-                    scrollbarDragOffset = cursorPos.y - scrollbarThumbRect.top;
-                } else {
-                    scrollbarDragOffset = scrollbarThumbRect.getHeight() * 0.5f;
-                    updateScrollbarDrag(cursorPos);
-                    thumbY = track.top + ((track.getHeight() - thumbHeight) * (scroll / scrollMax));
-                    scrollbarThumbRect = { track.left, thumbY, track.right, thumbY + thumbHeight };
-                }
-            }
-            dc.fillRoundedRectangle(scrollbarTrackRect, d2d::Color::RGB(0x55, 0x55, 0x55).asAlpha(0.28f),
-                                    trackWidth * 0.5f);
-            dc.fillRoundedRectangle(scrollbarThumbRect,
-                                    (draggingScrollbar || scrollbarThumbRect.contains(cursorPos))
-                                        ? accentColor
-                                        : d2d::Color::RGB(0xD2, 0xD2, 0xD2).asAlpha(0.78f),
-                                    trackWidth * 0.5f);
-        } else {
-            scrollbarTrackRect = {};
-            scrollbarThumbRect = {};
-        }
+        modClip = std::nullopt;
     }
 
     dc.ctx->SetTransform(oTransform);
-    dc.ctx->DrawImage(compositeEffect.Get());
-    dc.ctx->SetTransform(currentMatr);
-
-    modClip = std::nullopt;
-    jumpModule = std::nullopt;
 
     if (colorPicker.setting) {
         drawColorPicker();
         if (colorPicker.queueClose) {
-            auto& colVal = std::get<ColorValue>(*colorPicker.setting->value);
-            colVal.isRGB = std::get<BoolValue>(colorPicker.rgbSelector);
             auto d2dCol = d2d::Color(util::HSVToColor(colorPicker.pickerColor)).asAlpha(colorPicker.opacityMod);
             *colorPicker.selectedColor = { d2dCol.r, d2dCol.g, d2dCol.b, d2dCol.a };
             colorPicker.setting->update();
@@ -1067,12 +1354,11 @@ void ClickGUI::onRender(Event&) {
             colorPicker = ColorPicker();
         }
     }
+
     this->clearLayers();
 
     dc.ctx->SetTransform(oTransform);
-
     dc.ctx->SetTarget(Latite::getRenderer().getBitmap());
-    // dc.ctx->DrawImage(myBitmap);
 
     if (shouldArrow) cursor = Cursor::Arrow;
 }
@@ -1122,6 +1408,34 @@ void ClickGUI::onKey(Event& evGeneric) {
         }
     }
 
+    // Keyboard navigation over the sidebar.
+    if (ev.isDown() && !activeSetting && !dropdownSetting) {
+        const int key = ev.getKey();
+        if (key == VK_UP || key == VK_DOWN) {
+            rebuildFlatNodes();
+            if (!flatNodeIds.empty()) {
+                auto it = std::ranges::find(flatNodeIds, selectedNodeId);
+                int index = it == flatNodeIds.end() ? 0 : static_cast<int>(it - flatNodeIds.begin());
+                index = std::clamp(index + (key == VK_DOWN ? 1 : -1), 0, static_cast<int>(flatNodeIds.size()) - 1);
+                selectNode(flatNodeIds[static_cast<size_t>(index)]);
+                playClickSound();
+            }
+            ev.setCancelled(true);
+            return;
+        }
+        if (key == 'T') {
+            Latite::get().setSidebarOpen(!Latite::get().getSidebarOpen());
+            ev.setCancelled(true);
+            return;
+        }
+        if (key == VK_RETURN) {
+            // Enter opens the first module of the selected group.
+            expandedModules.clear();
+            ev.setCancelled(true);
+            return;
+        }
+    }
+
     if (ev.isDown() && ev.getKey() == VK_ESCAPE) {
         if (colorPicker.setting) {
             colorPicker.queueClose = true;
@@ -1140,7 +1454,6 @@ void ClickGUI::onClick(Event& evGeneric) {
     }
 
     if (ev.getClickType() == ClickEvent::ClickType::Wheel) {
-        // scroll
         this->scroll = std::max(std::min(scroll - static_cast<float>(ev.getWheelDelta()) / 3.f, scrollMax), 0.f);
         ev.setCancelled(true);
         return;
@@ -1149,6 +1462,48 @@ void ClickGUI::onClick(Event& evGeneric) {
     if (ev.getClickType() != ClickEvent::ClickType::Left) return;
 }
 
+void ClickGUI::onEnable(bool ignoreAnims) {
+    calcAnim = ignoreAnims ? 1.f : 0.f;
+    scroll = std::clamp(Latite::get().getLastScroll(), 0.f, 100000.f);
+    lerpScroll = scroll;
+    mouseButtons = {};
+    justClicked = {};
+    draggingScrollbar = false;
+    dropdownSetting = nullptr;
+    dropdownAnimations.clear();
+    loadLayouts();
+    rebuildFlatNodes();
+    sidebarAnim = Latite::get().getSidebarOpen() ? 1.f : 0.f;
+    selectionAnimInit = false;
+    selectionTargetValid = false;
+    contentAnim = 1.f;
+}
+
+void ClickGUI::onDisable() {
+    capturedKey = 0;
+    activeSetting = nullptr;
+    dropdownSetting = nullptr;
+    draggingScrollbar = false;
+    dropdownAnimations.clear();
+    searchTextBox.reset();
+    searchTextBox.setSelected(false);
+
+    for (auto& tb : this->settingBoxes) {
+        tb.second->setSelected(false);
+    }
+
+    for (auto& tb : this->pickerTextBoxes) {
+        tb.setSelected(false);
+    }
+
+    toggleHoverAnim.clear();
+    descAnim.clear();
+    toggleKnobAnim.clear();
+
+    Latite::get().setLastScroll(scroll);
+    saveLayouts();
+    Latite::getConfigManager().saveCurrentConfig();
+}
 namespace {
     void drawAlphaBar(D2DUtil& dc, d2d::Rect rect, float nodeSize, int rows) {
         float endY = rect.top;
@@ -1175,16 +1530,18 @@ namespace {
     }
 }
 
+
 float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUtil& dc, float size, float fTextWidth,
                             bool bypassClickThrough) {
+    contentBottom = pos.y;
+    rowHovered = false;
     const float checkboxSize = rect.getWidth() * setting_height_relative;
-    const float textSize = checkboxSize * 0.8f;
+    const float textSize = checkboxSize * 0.8f * style.typeScale;
     const auto cursorPos = SDK::ClientInstance::get()->cursorPos;
-    const float round = 0.1875f * checkboxSize;
+    const float round = px(style.controlRadius);
     const bool rtl = Latite::get().getL10nData().isSelectedLanguageRightToLeft();
 
-    auto accentColor = d2d::Color(Latite::get().getAccentColor().getMainColor());
-
+    
     switch (static_cast<Setting::Type>(set->value->index())) {
     case Setting::Type::Text: {
         RectF rc = { pos.x, pos.y, (pos.x + size) - (fTextWidth * size), pos.y + checkboxSize };
@@ -1200,7 +1557,7 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             rightRc.right = txtRc.left;
         }
 
-        d2d::Color col = d2d::Color::RGB(0x8D, 0x8D, 0x8D).asAlpha(0.11f);
+        d2d::Color col = theme.track;
         std::shared_ptr<TextBox> tb;
         for (auto& items : settingBoxes) {
             if (items.first == set) {
@@ -1217,9 +1574,9 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             Latite::get().addTextBox(settingBoxes[set].get());
         }
         tb->setRect(txtRc);
-        tb->render(dc, round, col, D2D1::ColorF::White);
+        tb->render(dc, round, col, theme.accent);
         if (tb->isSelected()) {
-            dc.drawRoundedRectangle(txtRc, D2D1::ColorF::White, round, 1.f);
+            dc.drawRoundedRectangle(txtRc, theme.accent, round, 1.f);
         }
 
         if (justClicked[0]) {
@@ -1233,9 +1590,10 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
         auto label = set->getDisplayName();
         rightRc.bottom = rightRc.top + dc.getMeasuredTextHeight(
                                            rightRc, label, Renderer::FontSelection::PrimarySemilight, textSize, 3.f);
-        dc.drawWrappedTextClipped(rightRc, label, { 1.f, 1.f, 1.f, 1.f }, Renderer::FontSelection::PrimarySemilight,
+        dc.drawWrappedTextClipped(rightRc, label, theme.mutedAt(GuiTheme::alphaText), Renderer::FontSelection::PrimarySemilight,
                                   textSize);
-        return std::max(txtRc.bottom, rightRc.bottom);
+        contentBottom = std::max(txtRc.bottom, rightRc.bottom);
+        break;
     } break;
     case Setting::Type::Bool: {
         RectF checkboxRect = d2d::controlAtStart(pos, size, checkboxSize, checkboxSize, rtl);
@@ -1252,7 +1610,7 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
         bool contains =
             bypassClickThrough ? checkboxRect.contains(cursorPos) : this->shouldSelect(checkboxRect, cursorPos);
 
-        auto colOff = d2d::Color::RGB(0xD9, 0xD9, 0xD9).asAlpha(0.11f);
+        auto colOff = theme.track;
         if (!set->rendererInfo.init) {
             set->rendererInfo.init = true;
             set->rendererInfo.col[0] = colOff.r;
@@ -1260,7 +1618,7 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             set->rendererInfo.col[2] = colOff.b;
             set->rendererInfo.col[3] = colOff.a;
         }
-        auto lerpedColor = util::LerpColorState(set->rendererInfo.col, colOff + 0.1f, colOff, contains);
+        auto lerpedColor = util::LerpColorState(set->rendererInfo.col, GuiTheme::Mix(theme.track, theme.hover, 1.f), colOff, contains);
         set->rendererInfo.col[0] = lerpedColor.r;
         set->rendererInfo.col[1] = lerpedColor.g;
         set->rendererInfo.col[2] = lerpedColor.b;
@@ -1273,6 +1631,8 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             playClickSound();
         }
 
+        if (contains && justClicked[1] && resetSettingToDefault(*set)) playClickSound();
+
         dc.fillRoundedRectangle(checkboxRect, Color(set->rendererInfo.col), round);
         if (std::get<BoolValue>(*set->value)) {
             float checkWidth = 0.6f * checkboxSize;
@@ -1283,18 +1643,16 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             dc.ctx->DrawBitmap(Latite::getAssets().checkmarkIcon.getBitmap(), markRect);
         }
 
-        dc.drawWrappedTextClipped(textRect, disp, { 1.f, 1.f, 1.f, 1.f }, FontSelection::PrimarySemilight, textSize);
-        auto desc = set->desc();
-        if (!desc.empty())
-            if (contains || shouldSelect(textRect, cursorPos)) setTooltip(desc);
-        return pos.y + rowHeight;
+        dc.drawWrappedTextClipped(textRect, disp, theme.mutedAt(GuiTheme::alphaText), FontSelection::PrimarySemilight, textSize);
+        contentBottom = pos.y + rowHeight;
+        break;
     } break;
     case Setting::Type::Action: {
         float buttonWidth = std::min(size * 0.46f, checkboxSize * 7.f);
         RectF actionRect = d2d::controlAtStart(pos, size, buttonWidth, checkboxSize, rtl);
         bool contains = bypassClickThrough ? actionRect.contains(cursorPos) : this->shouldSelect(actionRect, cursorPos);
 
-        auto colOff = d2d::Color::RGB(0xD9, 0xD9, 0xD9).asAlpha(0.11f);
+        auto colOff = theme.track;
         if (!set->rendererInfo.init) {
             set->rendererInfo.init = true;
             set->rendererInfo.col[0] = colOff.r;
@@ -1302,7 +1660,7 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             set->rendererInfo.col[2] = colOff.b;
             set->rendererInfo.col[3] = colOff.a;
         }
-        auto lerpedColor = util::LerpColorState(set->rendererInfo.col, accentColor.asAlpha(0.35f), colOff, contains);
+        auto lerpedColor = util::LerpColorState(set->rendererInfo.col, theme.accent.asAlpha(0.35f), colOff, contains);
         set->rendererInfo.col[0] = lerpedColor.r;
         set->rendererInfo.col[1] = lerpedColor.g;
         set->rendererInfo.col[2] = lerpedColor.b;
@@ -1313,11 +1671,34 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             playClickSound();
         }
 
-        dc.fillRoundedRectangle(actionRect, Color(set->rendererInfo.col), round);
-        dc.drawSingleLineFitted(actionRect, set->getDisplayName(), d2d::Colors::WHITE, FontSelection::PrimarySemilight,
+        // Right click reverts the setting to its default.
+        if (contains && justClicked[1] && resetSettingToDefault(*set)) playClickSound();
+
+        // The destructive reset needs a second click. While armed, the button
+        // says so instead of acting like an ordinary button.
+        const bool armed = Latite::get().isRestoreDefaultsSetting(set) && Latite::get().isRestoreDefaultsArmed();
+        std::wstring label = set->getDisplayName();
+        if (armed) label = L"Click again to confirm";
+
+        dc.fillRoundedRectangle(actionRect, armed ? d2d::Color::RGB(0xC0, 0x4B, 0x3F).asAlpha(0.55f)
+                                                  : Color(set->rendererInfo.col),
+                                round);
+        dc.drawSingleLineFitted(actionRect, label, theme.mutedAt(GuiTheme::alphaText), FontSelection::PrimarySemilight,
                                 textSize, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        if (contains && !set->desc().empty()) setTooltip(set->desc());
-        return actionRect.bottom;
+
+        if (!armed) {
+            const std::wstring hint = LocalizeString::get("client.ui.clickGui.rightClickDefault.name").value();
+            if (!hint.empty()) {
+                d2d::Rect hintRect { actionRect.right + checkboxSize * 0.5f, pos.y, pos.x + size,
+                                     pos.y + checkboxSize };
+                dc.drawSingleLineFitted(hintRect, hint, theme.mutedAt(GuiTheme::alphaTextMuted),
+                                        FontSelection::PrimaryRegular, textSize * 0.9f,
+                                        DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            }
+        }
+
+        contentBottom = actionRect.bottom;
+        break;
     } break;
     case Setting::Type::Key: {
         RectF keyRect = d2d::controlAtStart(pos, size, checkboxSize * 2.f, checkboxSize, rtl);
@@ -1345,7 +1726,7 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
 
         bool contains = this->shouldSelect(keyRect, cursorPos);
 
-        auto colOff = d2d::Color::RGB(0xD9, 0xD9, 0xD9).asAlpha(0.11f);
+        auto colOff = theme.track;
         if (!set->rendererInfo.init) {
             set->rendererInfo.init = true;
             set->rendererInfo.col[0] = colOff.r;
@@ -1353,7 +1734,7 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             set->rendererInfo.col[2] = colOff.b;
             set->rendererInfo.col[3] = colOff.a;
         }
-        auto lerpedColor = util::LerpColorState(set->rendererInfo.col, colOff + 0.1f, colOff, contains);
+        auto lerpedColor = util::LerpColorState(set->rendererInfo.col, GuiTheme::Mix(theme.track, theme.hover, 1.f), colOff, contains);
         set->rendererInfo.col[0] = lerpedColor.r;
         set->rendererInfo.col[1] = lerpedColor.g;
         set->rendererInfo.col[2] = lerpedColor.b;
@@ -1372,11 +1753,11 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
 
         dc.fillRoundedRectangle(keyRect, Color(set->rendererInfo.col), round);
 
-        dc.drawSingleLineFitted(keyRect, text, d2d::Color(1.f, 1.f, 1.f, 1.f), FontSelection::PrimaryRegular,
+        dc.drawSingleLineFitted(keyRect, text, theme.mutedAt(GuiTheme::alphaText), FontSelection::PrimaryRegular,
                                 keyTextSize, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 
         if (activeSetting == set) {
-            dc.drawRoundedRectangle(keyRect, d2d::Color(1.f, 1.f, 1.f, 1.f), round);
+            dc.drawRoundedRectangle(keyRect, theme.mutedAt(GuiTheme::alphaText), round);
         }
         if (activeSetting == set && this->capturedKey > 0) {
             std::get<KeyValue>(*set->value) = capturedKey;
@@ -1386,11 +1767,8 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             capturedKey = 0;
         }
 
-        dc.drawWrappedTextClipped(textRect, disp, { 1.f, 1.f, 1.f, 1.f }, FontSelection::PrimarySemilight, textSize);
-        if (!set->desc().empty())
-            if (shouldSelect(textRect, cursorPos)) setTooltip(set->desc());
+        dc.drawWrappedTextClipped(textRect, disp, theme.mutedAt(GuiTheme::alphaText), FontSelection::PrimarySemilight, textSize);
         if (shouldSelect(keyRect, cursorPos)) {
-            setTooltip(LocalizeString::get("client.ui.clickGui.rightClickReset.desc"));
             if (justClicked[0]) {
                 if (!this->activeSetting) activeSetting = set;
                 playClickSound();
@@ -1403,7 +1781,8 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
                 playClickSound();
             }
         }
-        return pos.y + rowHeight;
+        contentBottom = pos.y + rowHeight;
+        break;
     }
     case Setting::Type::Enum: {
         RectF enumRect = d2d::controlAtStart(pos, size, checkboxSize * 2.f, checkboxSize, rtl);
@@ -1411,12 +1790,13 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
         EnumValue& val = std::get<EnumValue>(*set->value);
         auto* entries = set->enumData->getEntries();
         if (!entries || entries->empty()) {
-            return enumRect.bottom;
+            contentBottom = enumRect.bottom;
+            break;
         }
 
         val.val = std::clamp(val.val, 0, static_cast<int>(entries->size()) - 1);
 
-        auto colOff = d2d::Color::RGB(0xD9, 0xD9, 0xD9).asAlpha(0.11f);
+        auto colOff = theme.track;
         if (!set->rendererInfo.init) {
             set->rendererInfo.init = true;
             set->rendererInfo.col[0] = colOff.r;
@@ -1462,6 +1842,7 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
         float settingBottom = pos.y + rowHeight;
 
         bool contains = this->shouldSelect(enumRect, cursorPos);
+        if (contains && justClicked[1] && resetSettingToDefault(*set)) playClickSound();
         bool dropdownOpen = dropdownSetting == set;
         float& dropdownAnim = dropdownAnimations[set];
         dropdownAnim = std::lerp(dropdownAnim, dropdownOpen ? 1.f : 0.f, Latite::getRenderer().getDeltaTime() * 0.3f);
@@ -1471,7 +1852,7 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             dropdownAnim = 0.f;
         bool renderDropdown = dropdownAnim > 0.f;
 
-        auto lerpedColor = util::LerpColorState(set->rendererInfo.col, colOff + 0.1f, colOff, contains);
+        auto lerpedColor = util::LerpColorState(set->rendererInfo.col, GuiTheme::Mix(theme.track, theme.hover, 1.f), colOff, contains);
         set->rendererInfo.col[0] = lerpedColor.r;
         set->rendererInfo.col[1] = lerpedColor.g;
         set->rendererInfo.col[2] = lerpedColor.b;
@@ -1487,24 +1868,16 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
                                                enumRect.right - entryPadX, enumRect.bottom }
                                      : RectF { enumRect.left + entryPadX, enumRect.top,
                                                enumRect.right - arrowPad - arrowSize - entryPadX, enumRect.bottom };
-        dc.drawSingleLineFitted(selectedTextRect, text, d2d::Color(1.f, 1.f, 1.f, 1.f), FontSelection::PrimaryRegular,
+        dc.drawSingleLineFitted(selectedTextRect, text, theme.mutedAt(GuiTheme::alphaText), FontSelection::PrimaryRegular,
                                 enumTextSize, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         dc.drawBitmapRotated(Latite::getAssets().arrowIcon.getBitmap(), arrowRect, dropdownAnim * 180.f, 0.92f);
 
         if (renderDropdown) {
-            dc.drawRoundedRectangle(enumRect, d2d::Color(1.f, 1.f, 1.f, 1.f), round);
+            dc.drawRoundedRectangle(enumRect, theme.mutedAt(GuiTheme::alphaText), round);
         }
 
-        dc.drawWrappedTextClipped(textRect, label, { 1.f, 1.f, 1.f, 1.f }, FontSelection::PrimaryRegular, textSize);
-        if (!set->desc().empty())
-            if (shouldSelect(textRect, cursorPos)) setTooltip(set->desc());
+        dc.drawWrappedTextClipped(textRect, label, theme.mutedAt(GuiTheme::alphaText), FontSelection::PrimaryRegular, textSize);
 
-        if (contains) {
-            if (set->enumData->getSelectedDesc().size() > 0) {
-                setTooltip(set->enumData->getSelectedDesc());
-            } else
-                setTooltip(set->enumData->getSelectedName());
-        }
 
         float dropdownBottom = enumRect.bottom;
         if (renderDropdown) {
@@ -1516,8 +1889,8 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             animatedDropdownRect.bottom = dropdownRect.top + dropdownRect.getHeight() * dropdownAnim;
 
             dc.ctx->PushAxisAlignedClip(animatedDropdownRect.get(), D2D1_ANTIALIAS_MODE_ALIASED);
-            dc.fillRoundedRectangle(dropdownRect, d2d::Color::RGB(0x2E, 0x2E, 0x2E).asAlpha(0.96f), round);
-            dc.drawRoundedRectangle(dropdownRect, d2d::Color(1.f, 1.f, 1.f, 0.18f), round, 0.75f,
+            dc.fillRoundedRectangle(dropdownRect, theme.dropdown, round);
+            dc.drawRoundedRectangle(dropdownRect, theme.outline, round, 0.75f,
                                     DrawUtil::OutlinePosition::Inside);
 
             bool clickedEntry = false;
@@ -1529,20 +1902,18 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
                 bool entrySelected = i == val.val;
                 if (entryHovered || entrySelected) {
                     dc.fillRoundedRectangle(entryRect,
-                                            (entrySelected ? accentColor : d2d::Color::RGB(0xD9, 0xD9, 0xD9))
+                                            (entrySelected ? theme.accent : d2d::Color::RGB(0xD9, 0xD9, 0xD9))
                                                 .asAlpha(entrySelected ? 0.34f : 0.12f),
                                             round);
                 }
 
                 RectF entryTextRect = { entryRect.left + entryPadX, entryRect.top, entryRect.right - entryPadX,
                                         entryRect.bottom };
-                dc.drawSingleLineFitted(entryTextRect, entries->at(i).name(), d2d::Colors::WHITE,
+                dc.drawSingleLineFitted(entryTextRect, entries->at(i).name(), theme.mutedAt(GuiTheme::alphaText),
                                         FontSelection::PrimaryRegular, enumTextSize, DWRITE_TEXT_ALIGNMENT_LEADING,
                                         DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 
                 if (entryHovered) {
-                    auto desc = entries->at(i).desc();
-                    setTooltip(desc.empty() ? entries->at(i).name() : desc);
                     if (justClicked[0]) {
                         if (val.val != i) {
                             val.val = i;
@@ -1572,7 +1943,8 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             playClickSound();
         }
 
-        return renderDropdown ? std::max(dropdownBottom, settingBottom) : settingBottom;
+        contentBottom = renderDropdown ? std::max(dropdownBottom, settingBottom) : settingBottom;
+        break;
     }
     case Setting::Type::Color: {
         float padToName = 0.006335f * rect.getWidth();
@@ -1591,7 +1963,9 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
         textRect.top = pos.y;
         textRect.bottom = pos.y + rowHeight;
         contains = this->shouldSelect(colRect, cursorPos);
-        dc.drawWrappedTextClipped(textRect, name, { 1.f, 1.f, 1.f, 1.f }, FontSelection::PrimarySemilight, textSize);
+        if (contains && justClicked[1] && resetSettingToDefault(*set)) playClickSound();
+        dc.drawWrappedTextClipped(textRect, name, theme.mutedAt(GuiTheme::alphaText), FontSelection::PrimarySemilight,
+                                  textSize);
 
         ComPtr<ID2D1LinearGradientBrush> gradientBrush;
         ComPtr<ID2D1GradientStopCollection> gradientStopCollection;
@@ -1613,7 +1987,7 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
         gradientBrush->SetEndPoint({ colRect.right, colRect.centerY() });
         ComPtr<ID2D1GradientStopCollection> stopCol;
 
-        dc.fillRoundedRectangle(colRect, { 1.f, 1.f, 1.f, 0.4f }, round);
+        dc.fillRoundedRectangle(colRect, theme.track, round);
         // alpha bar
 
         float apad = 1.f;
@@ -1630,7 +2004,6 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             if (justClicked[0]) {
                 playClickSound();
                 colorPicker.setting = set;
-                std::get<BoolValue>(colorPicker.rgbSelector) = std::get<ColorValue>(*set->value).isRGB;
                 colorPicker.dragging = false;
                 float pickerWidth = 0.2419f * rect.getWidth();
                 cPickerRect = rtl ? RectF { colRect.right - pickerWidth, colRect.bottom + 20.f, 0.f, 0.f }
@@ -1644,7 +2017,8 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
                 colorPicker.opacityMod = sCol.a;
             }
         }
-        return pos.y + rowHeight;
+        contentBottom = pos.y + rowHeight;
+        break;
     } break;
     case Setting::Type::Float: {
         float sliderHeight = (rect.getHeight() * 0.017730f);
@@ -1663,7 +2037,7 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
         RectF textRect = { pos.x, pos.y, pos.x + size, pos.y + checkboxSize };
         textRect.bottom = textRect.top +
                           dc.getMeasuredTextHeight(textRect, namew.str(), FontSelection::PrimarySemilight, textSz, 3.f);
-        dc.drawWrappedTextClipped(textRect, namew.str(), d2d::Color(1.f, 1.f, 1.f, 1.f),
+        dc.drawWrappedTextClipped(textRect, namew.str(), theme.mutedAt(GuiTheme::alphaText),
                                   FontSelection::PrimarySemilight, textSz);
 
         float sliderPadTop = checkboxSize * 0.35f;
@@ -1733,10 +2107,10 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             valueBox.setCaretLocation(static_cast<int>(formattedValue.size()));
         }
 
-        auto valueBoxColor = d2d::Color::RGB(0x8D, 0x8D, 0x8D).asAlpha(0.11f);
-        valueBox.render(dc, round, valueBoxColor, D2D1::ColorF::White, DWRITE_TEXT_ALIGNMENT_CENTER);
+        auto valueBoxColor = theme.track;
+        valueBox.render(dc, round, valueBoxColor, theme.accent, DWRITE_TEXT_ALIGNMENT_CENTER);
         if (valueBox.isSelected()) {
-            dc.drawRoundedRectangle(rightRect, D2D1::ColorF::White, round, 1.f);
+            dc.drawRoundedRectangle(rightRect, theme.accent, round, 1.f);
         }
 
         if (justClicked[0]) {
@@ -1745,10 +2119,6 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             valueBox.setSelected(selectValueBox);
         }
 
-        if (!set->desc().empty() && (shouldSelect(textRect, cursorPos) || shouldSelect(sliderRect, cursorPos) ||
-                                     shouldSelect(rightRect, cursorPos))) {
-            setTooltip(set->desc());
-        }
 
         if (!this->activeSetting) {
             if (justClicked[0] && shouldSelect(sliderRect, cursorPos)) {
@@ -1798,22 +2168,131 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
             innerSliderRect.right = std::clamp(newStop, oLeft, oRight);
         }
 
-        dc.fillRoundedRectangle(sliderRect, d2d::Color::RGB(0x8D, 0x8D, 0x8D).asAlpha(0.11f),
+        dc.fillRoundedRectangle(sliderRect, theme.track,
                                 sliderRect.getHeight() / 2.f);
-        dc.fillRoundedRectangle(innerSliderRect, accentColor, innerSliderRect.getHeight() / 2.f);
+        dc.fillRoundedRectangle(innerSliderRect, theme.accent, innerSliderRect.getHeight() / 2.f);
 
-        dc.brush->SetColor(d2d::Color(0xB9, 0xB9, 0xB9).get());
+        dc.brush->SetColor(theme.text.get());
         dc.ctx->FillEllipse(D2D1::Ellipse({ rtl ? innerSliderRect.left : innerSliderRect.right, sliderRect.centerY() },
                                           sliderRect.getHeight() * 0.6f, sliderRect.getHeight() * 0.6f),
                             dc.brush);
-        return std::max(sliderRect.bottom, rightRect.bottom);
-    } break;
+        contentBottom = std::max(sliderRect.bottom, rightRect.bottom);
+        break;
+    }
     default:
-        return pos.y;
+        contentBottom = pos.y;
+        break;
+    }
+
+    // Muted description under the row. Hovering anywhere on the row counts, so
+    // pointing at the label (not only the control) shows it too. The extra
+    // height eases in instead of snapping, otherwise the rows below jump.
+    const std::wstring description = set->desc();
+    const bool rowHover = style.showDescriptions &&
+                          (rowHovered ||
+                          shouldSelect({ pos.x, pos.y, pos.x + size, std::max(contentBottom, pos.y + 1.f) }, cursorPos));
+
+    float& anim = descAnim[set];
+    const float target = (!description.empty() && rowHover) ? 1.f : 0.f;
+    anim = std::lerp(anim, target, std::clamp(Latite::getRenderer().getDeltaTime() * 0.35f * style.motionSpeed, 0.f, 1.f));
+    if (anim < 0.002f) anim = 0.f;
+    if (anim > 0.998f) anim = 1.f;
+
+    if (anim > 0.f) {
+        const float descSize = px(10.5f);
+        const float lineHeight = dc.getTextLineHeight(FontSelection::PrimaryRegular, descSize);
+        const float descTop = contentBottom + px(GuiTheme::spaceXs) * 0.5f * anim;
+        const d2d::Rect descRect { pos.x, descTop, pos.x + size, descTop + lineHeight };
+        if (anim > 0.06f) {
+            dc.drawText(descRect,
+                        dc.ellipsizeToWidth(description, FontSelection::PrimaryRegular, descSize, descRect.getWidth()),
+                        theme.mutedAt(GuiTheme::alphaTextDescription * anim), FontSelection::PrimaryRegular, descSize,
+                        DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
+        }
+        contentBottom = descTop + lineHeight + px(GuiTheme::spaceXs) * anim;
+    }
+
+    return contentBottom;
+}
+
+namespace {
+    std::wstring upperWide(std::wstring text) {
+        for (auto& c : text) c = static_cast<wchar_t>(towupper(c));
+        return text;
     }
 }
 
+void ClickGUI::refreshStyle() {
+    auto& m = Latite::get().menu;
+    auto f = [](ValueType& v) { return std::get<FloatValue>(v).value; };
+    auto b = [](ValueType& v) { return std::get<BoolValue>(v).value; };
+    auto c = [](ValueType& v) {
+        const auto col = std::get<ColorValue>(v).getMainColor();
+        return d2d::Color(col.r, col.g, col.b, col.a);
+    };
+
+    style.brandVisible = b(m.brandVisible);
+    style.brandIcon = b(m.brandIcon);
+    style.brandCustomFont = b(m.brandCustomFont);
+    style.brandScale = f(m.brandScale);
+    style.brandLetterSpacing = f(m.brandLetterSpacing);
+    style.brandIconGap = f(m.brandIconGap);
+    style.brandOffsetX = f(m.brandOffsetX);
+    style.brandOffsetY = f(m.brandOffsetY);
+    style.brandTextAlpha = f(m.brandTextAlpha);
+
+    style.plateVisible = b(m.plateVisible);
+    style.plateColor = c(m.plateColor);
+    style.plateWidthScale = f(m.plateWidthScale);
+    style.plateHeightScale = f(m.plateHeightScale);
+    style.plateRadius = f(m.plateRadius);
+    style.plateFeather = f(m.plateFeather);
+
+    style.panel = c(m.colorPanel);
+    style.sidebar = c(m.colorSidebar);
+    style.card = c(m.colorCard);
+    style.outline = c(m.colorOutline);
+    style.text = c(m.colorText);
+    style.textMuted = c(m.colorMuted);
+
+    style.panelRadius = f(m.shapePanelRadius);
+    style.cardRadius = f(m.shapeCardRadius);
+    style.controlRadius = f(m.shapeControlRadius);
+
+    style.typeScale = f(m.typeScale);
+    style.uppercaseTitles = b(m.typeUppercase);
+    style.showDescriptions = b(m.typeDescriptions);
+
+    style.motionSpeed = f(m.motionSpeed);
+    style.animatePanel = b(m.motionPanel);
+
+    style.sidebarWidth = f(m.layoutSidebarWidth);
+    style.density = f(m.layoutDensity);
+}
+
+std::wstring ClickGUI::titleCase(std::wstring const& text) const {
+    return style.uppercaseTitles ? upperWide(text) : text;
+}
+
+bool ClickGUI::resetSettingToDefault(Setting& set) {
+    if (!set.value) return false;
+    if (std::holds_alternative<ActionValue>(*set.value)) return false;
+    // Script-provided settings have no recorded default, so leave them alone.
+    if (set.defaultValue.valueless_by_exception()) return false;
+    if (set.defaultValue.index() != set.value->index()) return false;
+
+    // Values are not all equality-comparable, so a restore is always applied.
+    *set.value = set.defaultValue;
+    set.update();
+    set.userUpdate();
+    return true;
+}
+
 bool ClickGUI::shouldSelect(d2d::Rect rc, Vec2 const& pt) {
+    // Every hover test goes through here, so this is where a row learns it is
+    // hovered for the inline description above.
+    if (!disableSettingInteraction && Screen::shouldSelect(rc, pt)) rowHovered = true;
+
     if (modClip) {
         if (!modClip.value().contains(pt) || !Screen::shouldSelect(rc, pt)) {
             return false;
@@ -1842,7 +2321,7 @@ void ClickGUI::drawColorPicker() {
 
     {
         dc.drawSingleLineFitted(titleRect, LocalizeString::get("client.ui.clickGui.colorPicker.name"),
-                                { 1.f, 1.f, 1.f, 1.f }, Renderer::FontSelection::PrimaryLight, textSize,
+                                theme.mutedAt(GuiTheme::alphaText), Renderer::FontSelection::PrimaryLight, textSize,
                                 DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
 
@@ -1872,7 +2351,7 @@ void ClickGUI::drawColorPicker() {
         prop.startPoint = { boxRect.left, boxRect.top };
         prop.endPoint = { boxRect.right, boxRect.top };
 
-        const D2D1_GRADIENT_STOP stops[] = { 0.f, { 1.f, 1.f, 1.f, 1.f }, 1.f, baseCol.get() };
+        const D2D1_GRADIENT_STOP stops[] = { 0.f, theme.mutedAt(GuiTheme::alphaText).get(), 1.f, baseCol.get() };
 
         dc.ctx->CreateGradientStopCollection(stops, _countof(stops), gradientStopCollection.GetAddressOf());
         dc.ctx->CreateLinearGradientBrush(prop, gradientStopCollection.Get(), mainColorBrush.GetAddressOf());
@@ -1896,7 +2375,7 @@ void ClickGUI::drawColorPicker() {
 
     dc.fillRectangle(boxRect, mainColorBrush.Get());
     dc.fillRectangle(boxRect, valueBrush.Get());
-    dc.drawRectangle(boxRect, d2d::Color::RGB(0x50, 0x50, 0x50).asAlpha(0.28f), 2.f);
+    dc.drawRectangle(boxRect, theme.track, 2.f);
 
     float hueBarHeight = boxRect.getHeight() * 0.0506329f;
 
@@ -1932,7 +2411,7 @@ void ClickGUI::drawColorPicker() {
     }
 
     dc.fillRoundedRectangle(hueBar, hueBrush.Get(), hueBar.getHeight() / 2.f);
-    dc.drawRoundedRectangle(hueBar, d2d::Color::RGB(0x50, 0x50, 0x50).asAlpha(0.28f), hueBar.getHeight() / 2.f,
+    dc.drawRoundedRectangle(hueBar, theme.track, hueBar.getHeight() / 2.f,
                             hueBar.getHeight() / 4.f, DrawUtil::OutlinePosition::Outside);
 
     RectF alphaBar = { hueBar.left, hueBar.bottom + padToHueBar, hueBar.right,
@@ -1999,7 +2478,7 @@ void ClickGUI::drawColorPicker() {
             }
             auto& tb = pickerTextBoxes[i];
 
-            auto bgCol = d2d::Color::RGB(0x50, 0x50, 0x50).asAlpha(0.28f);
+            auto bgCol = theme.track;
 
             auto round = 0.1875f * colorModeRect.getHeight();
 
@@ -2010,8 +2489,8 @@ void ClickGUI::drawColorPicker() {
             std::wstring alphaTxt = util::StrToWStr(std::format("{:.2f}", colorPicker.opacityMod));
 
             dc.drawText(colorDisplayRect, alphaTxt,
-                        (colorPicker.opacityMod < 0.5f || colorPicker.pickerColor.v < 0.5f) ? D2D1::ColorF::White
-                                                                                            : D2D1::ColorF::Black,
+                        (colorPicker.opacityMod < 0.5f || colorPicker.pickerColor.v < 0.5f) ? theme.accent
+                                                                                            : theme.text,
                         Renderer::FontSelection::PrimaryRegular, colorDisplayRect.getHeight() * 0.5f,
                         DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             tb.setRect(hexBox);
@@ -2020,7 +2499,7 @@ void ClickGUI::drawColorPicker() {
                 tb.setText(util::StrToWStr("#" + col.getHex()));
             }
 
-            tb.render(dc, round, bgCol, D2D1::ColorF::White);
+            tb.render(dc, round, bgCol, theme.accent);
             if (tb.isSelected()) {
                 d2d::Color newCol = col;
                 std::string txt = util::WStrToStr(tb.getText());
@@ -2043,10 +2522,6 @@ void ClickGUI::drawColorPicker() {
                 tb.setSelected(hexBox.contains(cursorPos));
             }
 
-            // rgb setting
-            colorPicker.rgbSetting.value = &colorPicker.rgbSelector;
-            drawSetting(&colorPicker.rgbSetting, nullptr,
-                        { alphaBar.left, alphaBar.bottom + hexBox.getHeight() * 1.5f }, dc, 150.f, 0.21f, true);
         }
     }
 
@@ -2105,7 +2580,7 @@ void ClickGUI::drawColorPicker() {
                                      ellipseRadius, ellipseRadius);
         dc.brush->SetColor(col.asAlpha(1.f).get());
         dc.ctx->FillEllipse(ellipse, dc.brush);
-        dc.brush->SetColor(D2D1::ColorF(D2D1::ColorF::White));
+        dc.brush->SetColor(theme.text.get());
         dc.ctx->DrawEllipse(ellipse, dc.brush, ellipseRadius / 2.f);
     }
 
@@ -2116,7 +2591,7 @@ void ClickGUI::drawColorPicker() {
         auto huedCol = util::HSVToColor({ colorPicker.hueMod * 360.f, 1.f, 1.f });
         dc.brush->SetColor(d2d::Color(huedCol).get());
         dc.ctx->FillEllipse(ellipse, dc.brush);
-        dc.brush->SetColor(D2D1::ColorF(D2D1::ColorF::White));
+        dc.brush->SetColor(theme.text.get());
         dc.ctx->DrawEllipse(ellipse, dc.brush, ellipseRadius / 2.f);
     }
 
@@ -2127,7 +2602,7 @@ void ClickGUI::drawColorPicker() {
                           ellipseRadius, ellipseRadius);
         dc.brush->SetColor(col.asAlpha(colorPicker.opacityMod).get());
         dc.ctx->FillEllipse(ellipse, dc.brush);
-        dc.brush->SetColor(D2D1::ColorF(D2D1::ColorF::White));
+        dc.brush->SetColor(theme.text.get());
         dc.ctx->DrawEllipse(ellipse, dc.brush, ellipseRadius / 2.f);
     }
 
@@ -2137,8 +2612,8 @@ void ClickGUI::drawColorPicker() {
 
     // draw menu
 
-    dc.fillRoundedRectangle(cPickerRect, d2d::Color::RGB(0x7, 0x7, 0x7).asAlpha(0.8f), 19.f * adaptedScale);
-    dc.drawRoundedRectangle(cPickerRect, d2d::Color::RGB(0, 0, 0).asAlpha(0.28f), 19.f * adaptedScale,
+    dc.fillRoundedRectangle(cPickerRect, theme.panel, 19.f * adaptedScale);
+    dc.drawRoundedRectangle(cPickerRect, theme.outline, 19.f * adaptedScale,
                             4.f * adaptedScale, DrawUtil::OutlinePosition::Outside);
 
     // x button
@@ -2174,35 +2649,3 @@ void ClickGUI::drawColorPicker() {
     util::KeepInBounds(cPickerRect, { 0.f, 0.f, ss.width, ss.height });
 }
 
-void ClickGUI::onEnable(bool ignoreAnims) {
-    calcAnim = 0.f;
-    if (ignoreAnims) calcAnim = 1.f;
-    scroll = 0.f;
-    lerpScroll = 0.f;
-    mouseButtons = {};
-    justClicked = {};
-    draggingScrollbar = false;
-    dropdownSetting = nullptr;
-    dropdownAnimations.clear();
-    this->tab = MODULES;
-}
-
-void ClickGUI::onDisable() {
-    capturedKey = 0;
-    activeSetting = nullptr;
-    dropdownSetting = nullptr;
-    draggingScrollbar = false;
-    dropdownAnimations.clear();
-    searchTextBox.reset();
-    searchTextBox.setSelected(false);
-
-    for (auto& tb : this->settingBoxes) {
-        tb.second->setSelected(false);
-    }
-
-    for (auto& tb : this->pickerTextBoxes) {
-        tb.setSelected(false);
-    }
-
-    Latite::getConfigManager().saveCurrentConfig();
-}

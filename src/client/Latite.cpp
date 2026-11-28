@@ -11,11 +11,11 @@
 
 #include "feature/module/ModuleManager.h"
 #include "feature/command/CommandManager.h"
+#include "feature/command/ChatSuggestions.h"
 #include "script/PluginManager.h"
 
 #include "config/ConfigManager.h"
 #include "misc/ClientMessageQueue.h"
-#include "misc/ServerDetection.h"
 #include "misc/TempStorage.h"
 #include "input/Keyboard.h"
 #include "memory/hook/Hooks.h"
@@ -47,9 +47,9 @@
 
 #include "render/Renderer.h"
 #include "screen/ScreenManager.h"
+#include "screen/screens/GuiTheme.h"
 #include "render/asset/Assets.h"
 #include "resource/Resource.h"
-#include "feature/module/modules/game/Freelook.h"
 #include "util/GameAllocator.h"
 
 using namespace std;
@@ -65,6 +65,7 @@ namespace {
     alignas(SettingGroup) char mainSettingGroup[sizeof(SettingGroup)] = {};
     alignas(LatiteHooks) char hooks[sizeof(LatiteHooks)] = {};
     alignas(ScreenManager) char scnMgrBuf[sizeof(ScreenManager)] = {};
+    alignas(ChatSuggestions) char chatSuggestionsBuf[sizeof(ChatSuggestions)] = {};
     alignas(Assets) char assetsBuf[sizeof(Assets)] = {};
     alignas(PluginManager) char scriptMgrBuf[sizeof(PluginManager)] = {};
     alignas(Keyboard) char keyboardBuf[sizeof(Keyboard)] = {};
@@ -282,6 +283,7 @@ DWORD __stdcall startThreadImpl(HINSTANCE dll) {
     new (mmgrBuf) ModuleManager;
     new (commandMgrBuf) CommandManager;
     new (scnMgrBuf) ScreenManager(); // needs to be initialized before renderer
+    new (chatSuggestionsBuf) ChatSuggestions();
 
     new (scriptMgrBuf) PluginManager();
     new (rendererBuf) Renderer();
@@ -373,6 +375,7 @@ BOOL WINAPI DllMainImpl(HINSTANCE hinstDLL, // handle to DLL module
         Latite::getEventing().~Eventing();
         Latite::getRenderer().~Renderer();
         Latite::getAssets().~Assets();
+        std::launder(reinterpret_cast<ChatSuggestions*>(chatSuggestionsBuf))->~ChatSuggestions();
         Latite::getScreenManager().~ScreenManager();
         Latite::getPluginManager().~PluginManager();
         Latite::getNotifications().~Notifications();
@@ -465,11 +468,8 @@ Notifications& Latite::getNotifications() noexcept {
     return *std::launder(reinterpret_cast<Notifications*>(notificaitonsBuf));
 }
 
-std::optional<float> Latite::getMenuBlur() {
-    if (std::get<BoolValue>(this->menuBlurEnabled)) {
-        return std::get<FloatValue>(this->menuBlur);
-    }
-    return std::nullopt;
+float Latite::getMenuBlur() {
+    return std::get<FloatValue>(this->menuBlur);
 }
 
 std::vector<std::string> Latite::getLatiteUsers() {
@@ -544,11 +544,9 @@ void Latite::initialize(HINSTANCE hInst) {
     Latite::getEventing().listen<AppSuspendedEvent, &Latite::onSuspended>(this, 2);
     Latite::getEventing().listen<CharEvent, &Latite::onChar>(this, 2);
     Latite::getEventing().listen<ClickEvent, &Latite::onClick>(this, 2);
-    Latite::getEventing().listen<BobMovementEvent, &Latite::onBobView>(this, 2);
     Latite::getEventing().listen<LeaveGameEvent, &Latite::onLeaveGame>(this, 2);
     Latite::getEventing().listen<RenderLayerEvent, &Latite::onRenderLayer>(this, 2);
     Latite::getEventing().listen<RenderOverlayEvent, &Latite::onRenderOverlay>(this, 2);
-    Latite::getEventing().listen<TickEvent, &Latite::onTick>(this, 2);
     Latite::getEventing().listen<MouseReleaseEvent, &Latite::onMouseRelease>(this, 2);
 
     Logger::Info("Initialized Hooks");
@@ -591,43 +589,6 @@ void Latite::threadsafeInit() {
                             { util::StrToWStr(util::KeyToString(Latite::get().getMenuKey().value)) }));
 }
 
-static void setModuleBlocked(std::string_view moduleName, bool shouldBlock) {
-    std::vector<std::wstring> blockedList;
-    Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
-        if (mod->name() == moduleName && mod->isBlocked() != shouldBlock) {
-            if (shouldBlock) {
-                blockedList.push_back(mod->getDisplayName());
-            }
-            mod->setBlocked(shouldBlock);
-        }
-    });
-
-    if (!blockedList.empty()) {
-        std::wstring str;
-        for (size_t i = 0; i < blockedList.size(); i++) {
-            str += blockedList[i];
-            if (i != blockedList.size() - 1) {
-                str += L", ";
-            }
-        }
-        Latite::getNotifications().push(
-            util::FormatWString(LocalizeString::get("client.modules.blockedOnServer.name"), { str }));
-    }
-}
-
-void Latite::updateModuleBlocking() {
-    auto* connectionInfo = SDK::RemoteConnectorComposite::getConnectionInfo();
-    const auto* server = ServerDetection::identify(connectionInfo);
-    const bool isHiveOrGalaxite =
-        server && (server->id == ServerDetection::ServerId::Hive || server->id == ServerDetection::ServerId::Galaxite);
-    const bool isCubeCraft = server && server->id == ServerDetection::ServerId::CubeCraft;
-
-    static_assert(std::is_base_of_v<Module, Freelook>);
-
-    setModuleBlocked("Freelook", isHiveOrGalaxite);
-    setModuleBlocked("Gyro", isCubeCraft);
-}
-
 std::string Latite::getBuildTimestamp() {
 #if defined(LATITE_BUILD_TIMESTAMP)
     return LATITE_BUILD_TIMESTAMP;
@@ -660,7 +621,7 @@ void Latite::initSettings() {
                                              LocalizeString::get("client.settings.menuKey.desc"));
         set->value = &this->menuKey;
         set->callback = [this](Setting& set) {
-            Latite::getScreenManager().get<HUDEditor>().key = this->getMenuKey();
+            Latite::getScreenManager().get<ClickGUI>().key = this->getMenuKey();
         };
         this->getSettings().addSetting(set);
     }
@@ -668,13 +629,6 @@ void Latite::initSettings() {
         auto set = std::make_shared<Setting>("ejectKey", LocalizeString::get("client.settings.ejectKey.name"),
                                              LocalizeString::get("client.settings.ejectKey.desc"));
         set->value = &this->ejectKey;
-        this->getSettings().addSetting(set);
-    }
-    {
-        auto set =
-            std::make_shared<Setting>("menuBlurEnabled", LocalizeString::get("client.settings.menuBlurEnabled.name"),
-                                      LocalizeString::get("client.settings.menuBlurEnabled.desc"));
-        set->value = &this->menuBlurEnabled;
         this->getSettings().addSetting(set);
     }
     {
@@ -701,7 +655,7 @@ void Latite::initSettings() {
         auto set = std::make_shared<Setting>("menuIntensity", LocalizeString::get("client.settings.menuIntensity.name"),
                                              LocalizeString::get("client.settings.menuIntensity.desc"));
         set->value = &this->menuBlur;
-        set->min = FloatValue(1.f);
+        set->min = FloatValue(0.f);
         set->max = FloatValue(30.f);
         set->interval = FloatValue(1.f);
         this->getSettings().addSetting(set);
@@ -710,28 +664,47 @@ void Latite::initSettings() {
         auto set = std::make_shared<Setting>("accentColor", LocalizeString::get("client.settings.accentColor.name"),
                                              LocalizeString::get("client.settings.accentColor.desc"));
         set->value = &this->accentColor;
+        set->defaultValue = ColorValue(static_cast<float>(0x32) / 255.f, static_cast<float>(0x39) / 255.f,
+                                       static_cast<float>(0x76) / 255.f);
         this->getSettings().addSetting(set);
     }
 
     {
-        auto set = std::make_shared<Setting>("minViewBob", L"Minimal View Bob (UNSTABLE)",
-                                             L"Only bob the item in hand, not the camera");
-        set->value = &this->minimalViewBob;
+        // Internal: remembers the last selected sidebar node and its scroll.
+        auto set = std::make_shared<Setting>("lastNode", L"Last Node", L"<internal setting>");
+        set->value = &this->lastNode;
+        set->visible = false;
         this->getSettings().addSetting(set);
     }
 
+    {
+        auto set = std::make_shared<Setting>("lastScroll", L"Last Scroll", L"<internal setting>");
+        set->value = &this->lastScroll;
+        set->min = FloatValue(0.f);
+        set->max = FloatValue(100000.f);
+        set->visible = false;
+        this->getSettings().addSetting(set);
+    }
+
+    // Grouped because Minecraft text shadows only take effect with the
+    // Minecraft renderer, so the second toggle is disabled without it.
     {
         auto set = std::make_shared<Setting>("minecraftRenderer",
                                              LocalizeString::get("client.settings.minecraftRenderer.name"),
                                              LocalizeString::get("client.settings.minecraftRenderer.desc"));
         set->value = &this->minecraftRenderer;
+        set->group = "renderer";
         this->getSettings().addSetting(set);
     }
 
     {
+        Setting::Condition condition("minecraftRenderer");
+        condition.hideWhenUnmet = false;
+
         auto set = std::make_shared<Setting>("textShadow", LocalizeString::get("client.settings.textShadow.name"),
-                                             LocalizeString::get("client.settings.textShadow.desc"));
+                                             LocalizeString::get("client.settings.textShadow.desc"), condition);
         set->value = &this->textShadow;
+        set->group = "renderer";
         this->getSettings().addSetting(set);
     }
 
@@ -743,13 +716,6 @@ void Latite::initSettings() {
         this->getSettings().addSetting(set);
     }
 #endif
-
-    {
-        auto set = std::make_shared<Setting>("secondaryFont", LocalizeString::get("client.settings.secondaryFont.name"),
-                                             LocalizeString::get("client.settings.secondaryFont.desc"));
-        set->value = &this->secondaryFont;
-        this->getSettings().addSetting(set);
-    }
 
     {
         auto set =
@@ -784,16 +750,54 @@ void Latite::initSettings() {
         auto set = std::make_shared<Setting>("snapLines", LocalizeString::get("client.settings.snapLines.name"),
                                              LocalizeString::get("client.settings.snapLines.desc"));
         set->value = &this->snapLines;
+        set->defaultValue = BoolValue(true);
         this->getSettings().addSetting(set);
     }
 
     {
-        auto set = std::make_shared<Setting>("rgbSpeed", LocalizeString::get("client.settings.rgbSpeed.name"),
-                                             LocalizeString::get("client.settings.rgbSpeed.desc"));
-        set->value = &this->rgbSpeed;
-        set->min = FloatValue(0.f);
-        set->max = FloatValue(3.f);
-        set->interval = FloatValue(0.1f);
+        auto set = std::make_shared<Setting>("menuStopsMovement",
+                                             LocalizeString::get("client.settings.menuStopsMovement.name"),
+                                             LocalizeString::get("client.settings.menuStopsMovement.desc"));
+        set->value = &this->menuStopsMovement;
+        set->defaultValue = BoolValue(true);
+        this->getSettings().addSetting(set);
+    }
+
+    {
+        auto set = std::make_shared<Setting>("restoreDefaults", L"Restore Default",
+                                             L"Resets every client setting and module setting to its default.");
+        set->value = &this->restoreDefaultsValue;
+        set->action = [this]() {
+            if (restoreDefaultsArmed) {
+                restoreDefaults();
+            } else {
+                armRestoreDefaults();
+            }
+        };
+        this->restoreDefaultsSetting = set;
+        this->getSettings().addSetting(set);
+    }
+
+    {
+        // Internal: serialized per-category layout modes for the ClickGUI sidebar.
+        auto set = std::make_shared<Setting>("guiLayouts", L"GUI Layouts", L"<internal setting>");
+        set->value = &this->guiLayouts;
+        set->visible = false;
+        this->getSettings().addSetting(set);
+    }
+
+    {
+        auto set = std::make_shared<Setting>("fuzzySearch", L"Fuzzy Search", L"<internal setting>");
+        set->value = &this->fuzzySearch;
+        set->visible = false;
+        this->getSettings().addSetting(set);
+    }
+
+    {
+        // Internal: remembers whether the sidebar is expanded in the ClickGUI.
+        auto set = std::make_shared<Setting>("sidebarOpen", L"Sidebar Open", L"<internal setting>");
+        set->value = &this->sidebarOpen;
+        set->visible = false;
         this->getSettings().addSetting(set);
     }
 }
@@ -834,6 +838,53 @@ void Latite::releaseDeferredD2DResources() noexcept {
     }
 }
 
+void Latite::armRestoreDefaults() {
+    restoreDefaultsArmed = true;
+    restoreDefaultsArmedAt = std::chrono::steady_clock::now();
+    getClientMessageQueue().push(
+        util::Format("&eRestore default? Click again to confirm (this resets all client settings)."));
+}
+
+void Latite::cancelRestoreDefaults() {
+    restoreDefaultsArmed = false;
+}
+
+void Latite::restoreDefaults() {
+    restoreDefaultsArmed = false;
+
+    int restored = 0;
+
+    auto applyDefault = [&](Setting& set) {
+        if (!set.value) return;
+        if (std::holds_alternative<ActionValue>(*set.value)) return;
+        // Settings without a recorded default (script-provided ones) are left
+        // untouched rather than being zeroed.
+        if (set.defaultValue.valueless_by_exception()) return;
+        if (set.defaultValue.index() != set.value->index()) return;
+        *set.value = set.defaultValue;
+        set.visible = true;
+        set.update();
+        ++restored;
+    };
+
+    getSettings().forEach([&](std::shared_ptr<Setting> set) { applyDefault(*set); });
+
+    getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
+        mod->settings->forEach([&](std::shared_ptr<Setting> set) { applyDefault(*set); });
+    });
+
+    getCommandManager().prefix = this->getCommandPrefix();
+    getScreenManager().get<ClickGUI>().refreshLocalization();
+
+    if (getConfigManager().saveCurrentConfig()) {
+        getClientMessageQueue().push(util::Format("&aRestored " + std::to_string(restored) +
+                                                   " settings to their defaults."));
+    } else {
+        getClientMessageQueue().push(util::Format("&cRestored defaults, but saving the config failed."));
+    }
+    Logger::Info("Restored {} settings to defaults", restored);
+}
+
 void Latite::initL10n() {
     l10nData = LocalizeData();
 }
@@ -871,6 +922,8 @@ void Latite::initLanguageSetting() {
     set->userUpdateCallback = [](Setting&) {
         Latite::get().onLanguageChanged();
     };
+    // Hidden until a proper language picker exists; the client stays on English.
+    set->visible = false;
 
     set->enumData->addEntry({ LocalizeData::systemDefaultLanguageSettingValue,
                               LocalizeString::get("client.settings.language.systemDefault.name") });
@@ -923,16 +976,6 @@ void Latite::onUpdate(Event& evGeneric) {
         this->clientThreadQueue.pop();
     }
 
-    auto* connectionInfo = SDK::RemoteConnectorComposite::getConnectionInfo();
-
-    if (!connectionInfo || (connectionInfo->unresolvedUrl.empty() && connectionInfo->hostIpAddress.empty() &&
-                            connectionInfo->thirdPartyServerInfo.creatorName.empty())) {
-        // updateModuleBlocking();
-        getModuleManager().forEach([](std::shared_ptr<Module> mod) {
-            mod->setBlocked(false);
-        });
-    }
-
     if (std::get<BoolValue>(centerCursorMenus) && SDK::ClientInstance::get()->minecraftGame->isCursorGrabbed()) {
         centerCursorInGameWindow();
     }
@@ -958,10 +1001,6 @@ void Latite::onUpdate(Event& evGeneric) {
         lastDX11 = std::get<BoolValue>(useDX11);
     }
 
-    rgbHue += SDK::ClientInstance::get()->minecraft->timer->alpha * 0.005f * std::get<FloatValue>(rgbSpeed);
-    if (rgbHue > 1.f) {
-        rgbHue = 0.f;
-    }
 }
 
 void Latite::onKey(Event& evGeneric) {
@@ -1042,12 +1081,6 @@ void Latite::onSuspended(Event& ev) {
     Logger::Info("Saved config");
 }
 
-void Latite::onBobView(Event& ev) {
-    if (std::get<BoolValue>(this->minimalViewBob)) {
-        reinterpret_cast<Cancellable&>(ev).setCancelled(true);
-    }
-}
-
 void Latite::onLeaveGame(Event& ev) {
     getRenderer().clearTextCache();
 }
@@ -1084,10 +1117,6 @@ void Latite::onRenderOverlay(Event& evG) {
 void Latite::onPacketReceive(Event& evG) {
     // disabled
     auto& ev = reinterpret_cast<PacketReceiveEvent&>(evG);
-}
-
-void Latite::onTick(Event& ev) {
-    updateModuleBlocking();
 }
 
 void Latite::onMouseRelease(Event& ev) {

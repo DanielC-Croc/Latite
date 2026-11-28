@@ -1,8 +1,6 @@
 #pragma once
 #include "screens/ClickGUI.h"
-#include "screens/GyroCalibrationScreen.h"
 #include "screens/HUDEditor.h"
-#include "screens/SkinStealerScreen.h"
 
 #include "client/manager/StaticManager.h"
 #include "client/event/Listener.h"
@@ -13,8 +11,7 @@
 #include "script/JsScreen.h"
 #include <atomic>
 
-class ScreenManager : public Listener,
-                      public StaticManager<Screen, ClickGUI, HUDEditor, SkinStealerScreen, GyroCalibrationScreen> {
+class ScreenManager : public Listener, public StaticManager<Screen, ClickGUI, HUDEditor> {
 public:
     ScreenManager();
 

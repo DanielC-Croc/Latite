@@ -2,11 +2,17 @@
 #include "../Screen.h"
 #include "../../render/asset/Asset.h"
 #include "client/screen/TextBox.h"
+#include "GuiTheme.h"
 #include "client/localization/LocalizeString.h"
-#include <memory>
+#include "client/feature/module/Module.h"
 #include <array>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
+#include <set>
+#include <string>
+#include <vector>
 
 class ClickGUI : public Screen {
 public:
@@ -26,21 +32,49 @@ public:
 
     void drawColorPicker();
 
-    void jumpToModule(std::string const& name) {
-        jumpModule = name;
-        modTab = ALL;
-    }
+    void jumpToModule(std::string const& name) { jumpModule = name; }
 
-    void requestModuleListRebuild() { shouldRebuildModLikes = true; }
+    // Items are rebuilt from the registries every frame, so nothing needs rebuilding.
+    void requestModuleListRebuild() {}
 
-    void refreshLocalization() { colorPicker.rgbSetting.refreshLocalization(); }
+    void refreshLocalization() {}
 
 protected:
     void onEnable(bool ignoreAnims) override;
     void onDisable() override;
 
 private:
-    void updateScrollbarDrag(Vec2 const& mouse);
+    // How the items of a single category are arranged.
+    enum class GuiLayout {
+        List, // one full-width row per item
+        Grid, // three per row
+    };
+
+    // What a tree node shows when it is selected.
+    enum class NodeKind {
+        Folder,      // pure hierarchy node, holds children only
+        ModuleGroup, // every module owned by one Module::Category
+        ConfigGroup, // the global client settings
+        HudGroup,    // HUD modules plus a shortcut to the HUD editor
+        SettingGroup, // one MenuOptions page (brand, plate, colours, ...)
+    };
+
+    struct GuiNode {
+        std::string id;
+        std::wstring label;
+        NodeKind kind = NodeKind::Folder;
+        Module::Category category = Module::GAME;
+        std::string settingGroup; // used by NodeKind::SettingGroup
+        std::vector<GuiNode> children;
+        bool expanded = true;
+    };
+
+    struct GuiItem {
+        class Module* mod = nullptr;
+        class Setting* setting = nullptr;
+        std::function<void()> action = nullptr;
+        std::wstring label;
+    };
 
     struct ColorPicker {
         Setting* setting = nullptr;
@@ -58,15 +92,6 @@ private:
         bool queueClose = false;
         bool dragging = false;
         Vec2 dragOffs = {};
-        ValueType rgbSelector = BoolValue(false);
-
-        Setting rgbSetting;
-
-        ColorPicker()
-            : rgbSetting("colorpickerrgb", LocalizeString::get("client.ui.clickGui.rgb.name"),
-                         LocalizeString::get("client.ui.clickGui.rgb.desc")) {
-            rgbSetting.value = &rgbSelector;
-        }
     } colorPicker {};
 
     TextBox searchTextBox {};
@@ -74,56 +99,16 @@ private:
 
     ComPtr<ID2D1Bitmap1> shadowBitmap;
     ComPtr<ID2D1Bitmap1> auxiliaryBitmap;
-    ComPtr<ID2D1Bitmap1> modHoverBitmap;
-    ComPtr<ID2D1ImageBrush> clipBrush;
-    std::optional<d2d::Rect> modClip = {};
-
-    enum Tab {
-        MODULES = 0,
-        SETTINGS,
-    } tab = MODULES;
-
-    enum ModTab {
-        ALL = 0,
-        GAME,
-        HUD,
-        SCRIPT
-    } modTab = ALL;
-
-    struct ModuleLike {
-        std::wstring name;
-        std::wstring description;
-        std::string pluginId;
-        std::wstring pluginAuthor;
-        std::shared_ptr<Module> mod;
-        bool isExtended = false;
-        bool isMarketScript = false;
-        bool pluginInstalled = false;
-        Vec2 previewSize = {};
-        float arrowRot = 180.f;
-        float lerpArrowRot = 1.f;
-        float lerpToggle = 0.f;
-        float lerpHover = 0.f;
-        Color toggleColorOn = {};
-        Color toggleColorOff = d2d::Color::RGB(0x63, 0x63, 0x63);
-        std::optional<d2d::Rect> modRect = std::nullopt;
-
-        static bool isLess(ModuleLike const& a, ModuleLike const& b) {
-            if (a.isMarketScript && !b.isMarketScript) {
-                return true;
-            }
-
-            return a.name < b.name;
-        }
-    };
-
-    std::map<Setting*, std::shared_ptr<TextBox>> settingBoxes = {};
-    std::map<Setting*, float> dropdownAnimations = {};
+    ComPtr<ID2D1Effect> compositeEffect;
 
     d2d::Rect rect = {};
     d2d::Rect cPickerRect = {};
     d2d::Rect scrollbarTrackRect = {};
     d2d::Rect scrollbarThumbRect = {};
+    std::optional<d2d::Rect> modClip = {};
+
+    std::map<Setting*, std::shared_ptr<TextBox>> settingBoxes = {};
+    std::map<Setting*, float> dropdownAnimations = {};
 
     Setting* activeSetting = nullptr;
     Setting* dropdownSetting = nullptr;
@@ -134,10 +119,150 @@ private:
     float scroll = 0.f;
     float lerpScroll = 0.f;
     float scrollbarDragOffset = 0.f;
-    bool shouldRebuildModLikes = false;
     bool draggingScrollbar = false;
     std::wstring lastModuleSearch;
 
+    // Set while drawing a setting whose condition is unmet; makes it inert.
+    bool disableSettingInteraction = false;
+
+    // Per-frame hover/description state used by drawSetting.
+    float contentBottom = 0.f;
+    bool rowHovered = false;
+    // Per-setting 0..1 progress for the inline description reveal.
+    std::map<class Setting*, float> descAnim;
+
+    // Snapshot of the Config -> Menu settings, read once per frame so the draw
+    // code does not chase ValueType variants on every line.
+    struct MenuStyle {
+        // Brand
+        bool brandVisible = true;
+        bool brandIcon = true;
+        bool brandCustomFont = true;
+        float brandScale = 1.f;
+        float brandLetterSpacing = 4.f;
+        float brandIconGap = 11.f;
+        float brandOffsetX = 0.f;
+        float brandOffsetY = 0.f;
+        float brandTextAlpha = 0.94f;
+        // Plate
+        bool plateVisible = true;
+        d2d::Color plateColor { 0.02f, 0.02f, 0.04f, 0.64f };
+        float plateWidthScale = 1.f;
+        float plateHeightScale = 1.f;
+        float plateRadius = 10.f;
+        float plateFeather = 3.f;
+        // Colours
+        d2d::Color panel;
+        d2d::Color sidebar;
+        d2d::Color card;
+        d2d::Color outline;
+        d2d::Color text;
+        d2d::Color textMuted;
+        // Shapes
+        float panelRadius = 16.f;
+        float cardRadius = 10.f;
+        float controlRadius = 6.f;
+        // Typography
+        float typeScale = 1.f;
+        bool uppercaseTitles = false;
+        bool showDescriptions = true;
+        // Motion
+        float motionSpeed = 1.f;
+        bool animatePanel = true;
+        // Layout
+        float sidebarWidth = 100.f;
+        float density = 1.f;
+    } style;
+
+    void refreshStyle();
+    [[nodiscard]] std::wstring titleCase(std::wstring const& text) const;
+
+    // Eased control animations, keyed by the control's address.
+    std::map<uintptr_t, float> toggleHoverAnim;
+    std::map<uintptr_t, float> toggleKnobAnim;
+
     std::optional<std::string> jumpModule;
-    ComPtr<ID2D1Effect> compositeEffect;
+
+    // Sidebar hierarchy and its persisted state.
+    std::vector<GuiNode> tree;
+    std::string selectedNodeId;
+    std::set<std::string> expandedModules;
+    // One layout for every page: changing it anywhere changes it everywhere.
+    GuiLayout globalLayout = GuiLayout::Grid;
+
+    GuiTheme theme {};
+
+    // Motion: hover/press interpolation per control kind, collapse animation.
+    float sidebarAnim = 1.f;
+    float panelAnim = 0.f;
+    float hoverAnim = 0.f;
+
+    // Hierarchy motion: per-node expand/collapse progress and one shared
+    // selection pill that glides between sidebar rows.
+    std::map<std::string, float> nodeExpandAnim;
+    d2d::Rect selectionTargetRect {};
+    bool selectionTargetValid = false;
+    float selectionX = 0.f;
+    float selectionY = 0.f;
+    float selectionW = 0.f;
+    float selectionH = 0.f;
+    bool selectionAnimInit = false;
+
+    // Content transition when switching nodes.
+    float contentAnim = 1.f;
+
+    // Height of a node's children as currently laid out, i.e. honouring the
+    // collapsed state of nested folders instead of their full static height.
+    [[nodiscard]] float subtreeHeight(GuiNode& node, float rowHeight) const;
+    static bool nodeContains(GuiNode const& node, std::string const& id);
+    std::string firstVisibleLeaf(std::vector<GuiNode>& nodes);
+    void redirectAfterCollapse(GuiNode const& collapsed);
+    void updateSelectionAnim(float motionDt);
+    void drawSelectionIndicator(D2DUtil& dc);
+
+    // Sticky sub-group header for the grid layout.
+    std::wstring stickyHeader;
+
+    // Keyboard navigation over the sidebar leaves.
+    std::vector<std::string> flatNodeIds;
+    d2d::Rect sidebarPanelRect {};
+    d2d::Rect sidebarToggleRect {};
+    d2d::Rect contentAreaRect {};
+    d2d::Rect itemsRegionRect {};
+
+    // Layout helper: fixed reference-pixel sizes scaled once per frame.
+    [[nodiscard]] float px(float reference) const { return reference * adaptedScale; }
+
+
+    void updateScrollbarDrag(Vec2 const& mouse);
+
+    void buildTree();
+    GuiNode* findNode(std::vector<GuiNode>& nodes, std::string const& id);
+    GuiNode* selectedNode();
+    void selectNode(std::string const& id);
+    std::string nodeIdForCategory(Module::Category category) const;
+    void rebuildFlatNodes();
+
+    std::vector<GuiItem> itemsFor(GuiNode& node);
+
+    void loadLayouts();
+    void saveLayouts();
+    GuiLayout layoutFor(std::string const& nodeId);
+    void setLayout(std::string const& nodeId, GuiLayout layout);
+
+    void renderTreeNode(D2DUtil& dc, GuiNode& node, int depth, float& y, d2d::Rect const& sidebar, float rowHeight,
+                        float indent, Vec2 const& cursorPos);
+    void renderLayoutSelector(D2DUtil& dc, d2d::Rect const& bounds, GuiNode& node, Vec2 const& cursorPos);
+    void renderItems(D2DUtil& dc, GuiNode& node, d2d::Rect const& region, Vec2 const& cursorPos);
+    void renderConfigItems(D2DUtil& dc, std::vector<GuiItem>& items, d2d::Rect const& region, Vec2 const& cursorPos,
+                           SettingGroup& group);
+    void renderEmptyState(D2DUtil& dc, d2d::Rect const& region, GuiNode& node, Vec2 const& cursorPos);
+    void drawScrollbar(D2DUtil& dc, d2d::Rect const& region, Vec2 const& cursorPos);
+
+    // Reverts one setting to its recorded default. Returns false when there is
+    // nothing to restore.
+    bool resetSettingToDefault(class Setting& set);
+
+    void drawToggle(D2DUtil& dc, d2d::Rect const& rc, bool enabled, float hoverT);
+    float drawModuleCard(D2DUtil& dc, Module* mod, d2d::Rect const& tile, Vec2 const& cursorPos);
 };

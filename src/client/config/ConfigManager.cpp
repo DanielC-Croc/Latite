@@ -68,6 +68,23 @@ void ConfigManager::applyGlobalConfig() {
         // Might be a bit hacky
         if (Latite::getSettings().name() == item->name()) {
             Latite::get().loadConfig(*item.get());
+            continue;
+        }
+
+        // Menu appearance groups live on the same config, under Config -> Menu.
+        if (auto* menuGroup = Latite::get().menu.groupByName(item->name())) {
+            item->forEach([&](std::shared_ptr<Setting> loaded) {
+                menuGroup->forEach([&](std::shared_ptr<Setting> target) {
+                    if (target->name() != loaded->name()) return;
+                    std::visit(
+                        [&](auto&& obj) {
+                            if (target->value->index() != loaded->resolvedValue.index()) return;
+                            *target->value = obj;
+                            target->update();
+                        },
+                        loaded->resolvedValue);
+                });
+            });
         }
     }
 }
@@ -128,6 +145,10 @@ bool ConfigManager::save(std::shared_ptr<Config> cfg) {
     Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
         groups.push_back(mod->settings.get());
     });
+
+    for (auto& menuGroup : Latite::get().menu.allGroups()) {
+        if (menuGroup) groups.push_back(menuGroup.get());
+    }
 
     auto res = cfg->save(groups);
     return res == std::nullopt;

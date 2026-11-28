@@ -22,7 +22,8 @@
 
 HUDEditor::HUDEditor()
     : dragMod(nullptr) {
-    this->key = Latite::get().getMenuKey();
+    // Opened from the HUD category of the ClickGUI instead of a global hotkey.
+    this->key = KeyValue();
 
     Eventing::get().listen<RenderOverlayEvent>(this, (EventListenerFunc)&HUDEditor::onRender, 2, true);
     Eventing::get().listen<RenderLayerEvent>(this, (EventListenerFunc)&HUDEditor::onRenderLayer, 1, true);
@@ -31,10 +32,6 @@ HUDEditor::HUDEditor()
 }
 
 void HUDEditor::onRender(Event& ev) {
-    if (!isActive() && Latite::getModuleManager().shouldHideModulesForTabList()) {
-        return;
-    }
-
     D2DUtil dc;
     bool mcRenderer = Latite::get().useMinecraftRenderer();
 
@@ -44,7 +41,7 @@ void HUDEditor::onRender(Event& ev) {
         Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
             if (mod->isHud() && mod->isEnabled()) {
                 auto rMod = reinterpret_cast<HUDModule*>(mod.get());
-                if (Latite::get().getMenuBlur() && (mcRenderer || rMod->forceMinecraftRenderer()))
+                if (Latite::get().getMenuBlur() > 0.f && (mcRenderer || rMod->forceMinecraftRenderer()))
                     maskRects.push_back(rMod->getRect());
                 if (rMod->isActive()) return;
                 addLayer(rMod->getRect());
@@ -54,8 +51,8 @@ void HUDEditor::onRender(Event& ev) {
         auto alpha = Latite::getRenderer().getDeltaTime() / 10.f;
         anim = std::lerp(anim, 1.f, alpha);
 
-        float toBlur = Latite::get().getMenuBlur().value_or(0.f);
-        if (Latite::get().getMenuBlur()) dc.drawGaussianBlur(toBlur * anim);
+        const float toBlur = Latite::get().getMenuBlur();
+        if (toBlur > 0.f) dc.drawGaussianBlur(toBlur * anim);
         // cut out stuff, for movable scoreboard and paperdoll in future
 
         for (auto& control : maskRects) {
@@ -147,10 +144,6 @@ void HUDEditor::onClick(Event& evGeneric) {
 }
 
 void HUDEditor::onRenderLayer(Event& evGeneric) {
-    if (!isActive() && Latite::getModuleManager().shouldHideModulesForTabList()) {
-        return;
-    }
-
     auto& ev = static_cast<RenderLayerEvent&>(evGeneric);
     bool mcRenderer = Latite::get().useMinecraftRenderer();
 
@@ -278,10 +271,6 @@ void HUDEditor::onKey(Event& evGeneric) {
 }
 
 void HUDEditor::renderModules(SDK::MinecraftUIRenderContext* ctx, bool forceMinecraftOnly) {
-    if (!isActive() && Latite::getModuleManager().shouldHideModulesForTabList()) {
-        return;
-    }
-
     if (!isActive()) {
         DrawHUDModulesEvent ev {};
         if (Eventing::get().dispatch(ev)) return; // if cancelled
