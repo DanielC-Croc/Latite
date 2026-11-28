@@ -42,6 +42,7 @@ public:
 
     [[nodiscard]] int getCaretLocation() { return place; }
     void setCaretLocation(int loc) { place = loc; }
+    void setCaretFromMouse(DrawUtil& dc, float mouseX);
 
 private:
     d2d::Rect rect = { 0, 0, 0, 0 };

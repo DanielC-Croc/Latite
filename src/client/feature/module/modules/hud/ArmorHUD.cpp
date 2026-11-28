@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ArmorHUD.h"
+#include "HudText.h"
 #include "client/Latite.h"
 #include "mc/common/entity/component/ActorEquipmentComponent.h"
 
@@ -89,6 +90,8 @@ ArmorHUD::ArmorHUD()
 
     addSetting("textColor", L"Text colour", L"Colour of the empty-slot message.", textColor);
     addSetting("bold", L"Bold text", L"Draw the empty-slot message in a heavier weight.", bold);
+    addSetting("textOutput", L"Text Output",
+               L"Shown when no armor is equipped. Variables: {pieces}", textOutput);
 
     addSyncThemeSetting();
 }
@@ -123,7 +126,16 @@ void ArmorHUD::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
     if (items.empty()) {
         const auto font = std::get<BoolValue>(bold) ? Renderer::FontSelection::PrimaryBold
                                                     : Renderer::FontSelection::PrimaryRegular;
-        const std::wstring text = L"No armor";
+        const std::wstring text = hudtext::format(
+            std::get<TextValue>(textOutput).str, { { L"pieces", std::to_wstring(items.size()) } });
+        if (text.empty()) {
+            rect.right = rect.left;
+            rect.bottom = rect.top;
+            backdropSlots.clear();
+            backdropBox = {};
+            mcBackdropDrawn = false;
+            return;
+        }
         const Vec2 measured = ctx.getTextSize(text, font, textSize, false);
         d2d::Rect box { 0.f, 0.f, measured.x + padX * 2.f, measured.y + padY * 2.f };
 

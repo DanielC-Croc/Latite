@@ -23,6 +23,7 @@ private:
     ValueType textColor = ColorValue(1.f, 1.f, 1.f, 1.f);
     ValueType bold = BoolValue(false);
     ValueType showCounts = BoolValue(true);
+    ValueType textOutput = TextValue(L"{count}");
 
     std::vector<Slot> backdropSlots;
     d2d::Rect backdropBox {};

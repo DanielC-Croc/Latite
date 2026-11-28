@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Ping.h"
+#include "HudText.h"
 #include "client/Latite.h"
 #include "mc/common/network/NetworkSystem.h"
 #include "mc/common/network/PacketSender.h"
@@ -18,6 +19,7 @@ Ping::Ping()
 
     addSetting("textColor", L"Text colour", L"Colour of the ping.", textColor);
     addSetting("bold", L"Bold text", L"Draw the ping in a heavier weight.", bold);
+    addSetting("textOutput", L"Text Output", L"How the ping is written. Variables: {ping}", textOutput);
 
     addSyncThemeSetting();
 }
@@ -38,7 +40,14 @@ void Ping::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
         }
     }
 
-    const std::wstring text = found ? std::to_wstring(latency) + L" ms" : L"-- ms";
+    const std::wstring text = hudtext::format(
+        std::get<TextValue>(textOutput).str,
+        { { L"ping", found ? std::to_wstring(latency) : std::wstring(L"--") } });
+    if (text.empty()) {
+        rect.right = rect.left;
+        rect.bottom = rect.top;
+        return;
+    }
 
     const auto font = std::get<BoolValue>(bold) ? Renderer::FontSelection::PrimaryBold
                                                 : Renderer::FontSelection::PrimaryRegular;

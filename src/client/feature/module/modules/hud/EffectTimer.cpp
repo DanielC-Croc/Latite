@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "EffectTimer.h"
+#include "HudText.h"
 #include "client/Latite.h"
 #include "client/event/events/PacketReceiveEvent.h"
 #include "client/event/events/TickEvent.h"
@@ -167,6 +168,8 @@ EffectTimer::EffectTimer()
     iconCondition.hideWhenUnmet = false;
     addSliderSetting("iconSize", L"Icon size", L"Size of the effect icon in pixels.", iconSize, FloatValue(8.f),
                      FloatValue(64.f), FloatValue(1.f), iconCondition);
+    addSetting("textOutput", L"Text Output",
+               L"Applied to each active effect. Variables: {effect}, {level}, {duration}", textOutput);
 
     addSyncThemeSetting();
 }
@@ -253,8 +256,11 @@ void EffectTimer::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
         lines.push_back(L"No active effects");
     } else {
         for (const auto& [id, effect] : effects) {
-            lines.push_back(std::wstring(effectName(id)) + L" " + effectLevel(effect.amplifier) + L"  " +
-                            formatDuration(effect.remainingTicks));
+            lines.push_back(hudtext::format(
+                std::get<TextValue>(textOutput).str,
+                { { L"effect", effectName(id) },
+                  { L"level", effectLevel(effect.amplifier) },
+                  { L"duration", formatDuration(effect.remainingTicks) } }));
         }
     }
 
@@ -266,6 +272,16 @@ void EffectTimer::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
     const bool canIcon = !effects.empty() && std::get<BoolValue>(showIcon);
     const float iconPx = std::clamp(static_cast<float>(std::get<FloatValue>(iconSize)), 8.f, 64.f);
     const float iconColumn = iconPx + 6.f;
+
+    const bool hasText = std::any_of(lines.begin(), lines.end(), [](std::wstring const& line) { return !line.empty(); });
+    if (!hasText && !canIcon) {
+        rect.right = rect.left;
+        rect.bottom = rect.top;
+        backdropBox = {};
+        backdropLineHeight = 0.f;
+        mcBackdropDrawn = false;
+        return;
+    }
 
     if (ctx.isMinecraft()) {
         auto& dc = static_cast<MCDrawUtil&>(ctx);

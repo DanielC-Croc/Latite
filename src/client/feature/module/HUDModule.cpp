@@ -59,6 +59,34 @@ void HUDModule::addSyncThemeSetting() {
     };
     set->armedCheck = [this]() { return isSyncArmed(); };
     settings->addSetting(set);
+
+    auto target = addEnumSetting(
+        "syncThemeTarget", L"Sync theme to module",
+        L"Choose a HUD module, then use the button below to copy this theme to only that module.",
+        syncThemeTargets);
+    target->visual = true;
+    // The module list is live, so rebuild it whenever the setting is drawn.
+    target->beforeRender = [this]() { refreshSyncThemeTargets(); };
+
+    auto targetButton = std::make_shared<Setting>(
+        "syncThemeTargetButton", L"Apply theme to selected module",
+        L"Copies this module's theme to the selected module. Position, size and keybind stay as they "
+        L"are. Click again to confirm.");
+    targetButton->visual = true;
+    targetButton->ownedValue = std::make_unique<ValueType>(ActionValue {});
+    targetButton->value = targetButton->ownedValue.get();
+    targetButton->defaultValue = ActionValue {};
+    targetButton->action = [this]() {
+        if (isTargetSyncArmed()) {
+            targetSyncArmed = false;
+            applyThemeToTarget();
+        } else {
+            targetSyncArmed = true;
+            targetSyncArmedAt = std::chrono::steady_clock::now();
+        }
+    };
+    targetButton->armedCheck = [this]() { return isTargetSyncArmed(); };
+    settings->addSetting(targetButton);
 }
 
 bool HUDModule::isSyncArmed() {
@@ -68,30 +96,80 @@ bool HUDModule::isSyncArmed() {
     return syncArmed;
 }
 
-void HUDModule::applyThemeToAll() {
-    // Geometry, keybind and the renderer backend are per-instance, so they are
-    // deliberately left alone.
-    static const std::set<std::string> skipped = { "enabled",  "key",     "pos",  "snapX", "snapY",
-                                                   "scale",    "sizeX",   "sizeY", "forceMinecraftRend",
-                                                   "syncTheme" };
+bool HUDModule::isTargetSyncArmed() {
+    if (targetSyncArmed && std::chrono::steady_clock::now() - targetSyncArmedAt > std::chrono::seconds(6)) {
+        targetSyncArmed = false;
+    }
+    return targetSyncArmed;
+}
 
+void HUDModule::refreshSyncThemeTargets() {
+    const auto* entries = syncThemeTargets.getEntries();
+    std::wstring selected;
+    if (entries && !entries->empty()) selected = syncThemeTargets.getSelectedName();
+
+    std::vector<EnumEntry> refreshed;
+    std::vector<std::string> names;
     Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
-        if (!mod->isHud() || mod.get() == this) return;
-        auto* target = static_cast<HUDModule*>(mod.get());
+        if (!mod || !mod->isHud() || mod.get() == this || !mod->isVisible()) return;
+        refreshed.emplace_back(static_cast<int>(refreshed.size()), mod->getDisplayName());
+        names.push_back(mod->name());
+    });
 
-        settings->forEach([&](std::shared_ptr<Setting> source) {
-            if (!source->value || skipped.contains(source->name())) return;
+    int selectedIndex = 0;
+    if (!selected.empty()) {
+        for (int i = 0; i < static_cast<int>(refreshed.size()); ++i) {
+            if (refreshed[i].name() == selected) {
+                selectedIndex = i;
+                break;
+            }
+        }
+    }
 
-            target->settings->forEach([&](std::shared_ptr<Setting> dest) {
-                if (dest->name() != source->name() || !dest->value) return;
-                if (dest->value->index() != source->value->index()) return;
+    syncThemeTargets.replaceEntries(std::move(refreshed), selectedIndex);
+    syncThemeTargetNames = std::move(names);
+}
 
-                std::visit([&](auto&& value) { *dest->value = value; }, *source->value);
-                dest->update();
-                dest->userUpdate();
-            });
+void HUDModule::applyThemeTo(HUDModule& target) {
+    // Geometry, keybind and the renderer backend are per-instance, so they are
+    // deliberately left alone. Formats and the sync controls are also local.
+    static const std::set<std::string> skipped = {
+        "enabled",      "key",          "pos",        "snapX",        "snapY",
+        "scale",        "sizeX",        "sizeY",      "forceMinecraftRend",
+        "syncTheme",    "syncThemeTarget", "syncThemeTargetButton", "textOutput",
+    };
+
+    settings->forEach([&](std::shared_ptr<Setting> source) {
+        if (!source->value || skipped.contains(source->name())) return;
+
+        target.settings->forEach([&](std::shared_ptr<Setting> dest) {
+            if (dest->name() != source->name() || !dest->value) return;
+            if (dest->value->index() != source->value->index()) return;
+
+            std::visit([&](auto&& value) { *dest->value = value; }, *source->value);
+            dest->update();
+            dest->userUpdate();
         });
     });
+}
+
+void HUDModule::applyThemeToAll() {
+    Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
+        if (!mod->isHud() || mod.get() == this) return;
+        applyThemeTo(*static_cast<HUDModule*>(mod.get()));
+    });
+}
+
+void HUDModule::applyThemeToTarget() {
+    const auto* entries = syncThemeTargets.getEntries();
+    if (!entries || entries->empty()) return;
+
+    const int index = syncThemeTargets.getSelectedKey();
+    if (index < 0 || index >= static_cast<int>(syncThemeTargetNames.size())) return;
+
+    auto mod = Latite::getModuleManager().find(syncThemeTargetNames[index]);
+    if (!mod || !mod->isHud() || mod.get() == this) return;
+    applyThemeTo(*static_cast<HUDModule*>(mod.get()));
 }
 
 void HUDModule::loadConfig(SettingGroup& resolvedGroup) {

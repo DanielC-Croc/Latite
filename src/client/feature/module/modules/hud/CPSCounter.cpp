@@ -1,12 +1,10 @@
 #include "pch.h"
 #include "CPSCounter.h"
+#include "HudText.h"
 #include "client/Latite.h"
 
 CPSCounter::CPSCounter()
     : HUDModule("cpscounter", L"CPS Counter", L"Shows your clicks per second.", Module::HUD) {
-    addSetting("bothClicks", L"Show both clicks",
-               L"Show left | right instead of left clicks only.", bothClicks);
-
     addSetting("plate", L"Plate", L"Draw a background behind the counter.", plate);
 
     // Plate specs stay visible but greyed out until the plate is turned on.
@@ -19,20 +17,23 @@ CPSCounter::CPSCounter()
 
     addSetting("textColor", L"Text colour", L"Colour of the counter.", textColor);
     addSetting("bold", L"Bold text", L"Draw the counter in a heavier weight.", bold);
+    addSetting("textOutput", L"Text Output",
+               L"How the counter is written. Variables: {cps} left, {right} right.", textOutput);
     addSyncThemeSetting();
 }
 
 void CPSCounter::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
     auto& timings = Latite::get().getTimings();
     const int left = timings.getCPSL();
+    const int right = timings.getCPSR();
 
-    // Left-only mode reads as a single labelled figure; both-clicks mode is the
-    // "left | right" pair.
-    std::wstring text = std::to_wstring(left);
-    if (std::get<BoolValue>(bothClicks)) {
-        text += L" | " + std::to_wstring(timings.getCPSR());
-    } else {
-        text += L" CPS";
+    const std::wstring text = hudtext::format(
+        std::get<TextValue>(textOutput).str,
+        { { L"cps", std::to_wstring(left) }, { L"right", std::to_wstring(right) } });
+    if (text.empty()) {
+        rect.right = rect.left;
+        rect.bottom = rect.top;
+        return;
     }
 
     const auto font = std::get<BoolValue>(bold) ? Renderer::FontSelection::PrimaryBold

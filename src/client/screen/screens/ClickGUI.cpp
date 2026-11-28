@@ -566,7 +566,8 @@ bool isVisualSetting(Setting& set) {
     const std::string name = set.name();
     return name == "plate" || name == "plateColor" || name == "plateOpacity" || name == "textColor" ||
            name == "bold" || name == "showIcon" || name == "iconSize" || name == "keyColor" ||
-           name == "pressedColor" || name == "forceMinecraftRend" || name == "syncTheme";
+           name == "pressedColor" || name == "forceMinecraftRend" || name == "syncTheme" ||
+           name == "syncThemeTarget" || name == "syncThemeTargetButton";
 }
 }
 
@@ -1604,6 +1605,7 @@ namespace {
 
 float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUtil& dc, float size, float fTextWidth,
                             bool bypassClickThrough) {
+    if (set->beforeRender) set->beforeRender();
     contentBottom = pos.y;
     rowHovered = false;
     const float checkboxSize = rect.getWidth() * setting_height_relative;
@@ -1651,10 +1653,12 @@ float ClickGUI::drawSetting(Setting* set, SettingGroup*, Vec2 const& pos, D2DUti
         }
 
         if (justClicked[0]) {
-            if (shouldSelect(tb->getRect(), cursorPos))
+            if (shouldSelect(tb->getRect(), cursorPos)) {
                 tb->setSelected(true);
-            else
+                tb->setCaretFromMouse(dc, cursorPos.x);
+            } else {
                 tb->setSelected(false);
+            }
         }
 
         textVal.str = tb->getText();

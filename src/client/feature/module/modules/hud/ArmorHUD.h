@@ -25,6 +25,7 @@ private:
     ValueType plateOpacity = FloatValue(0.55f);
     ValueType textColor = ColorValue(1.f, 1.f, 1.f, 1.f);
     ValueType bold = BoolValue(false);
+    ValueType textOutput = TextValue(L"No armor");
 
     std::vector<Slot> backdropSlots;
     d2d::Rect backdropBox {};

@@ -21,6 +21,7 @@ private:
     ValueType bold = BoolValue(true);
     ValueType includeMobs = BoolValue(false);
     ValueType alwaysShow = BoolValue(false);
+    ValueType textOutput = TextValue(L"{combo} Combo");
 
     int combo = 0;
     uint64_t targetId = 0;

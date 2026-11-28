@@ -23,7 +23,8 @@ public:
 
 private:
     struct Toast {
-        std::wstring text;
+        std::wstring name;
+        int amount = 0;
         std::string key;
         std::chrono::steady_clock::time_point created {};
     };
@@ -43,7 +44,7 @@ private:
     ValueType textColor = ColorValue(1.f, 1.f, 1.f, 1.f);
     ValueType bold = BoolValue(true);
     ValueType duration = FloatValue(3.f);
-    ValueType onlyIcon = BoolValue(false);
+    ValueType textOutput = TextValue(L"{item} x{amount}");
 
     std::map<std::string, int> counts;
     bool initialized = false;

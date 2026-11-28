@@ -23,6 +23,7 @@ private:
     ValueType pressedColor = ColorValue(0.95f, 0.97f, 1.f, 0.95f);
     ValueType showSpace = BoolValue(true);
     ValueType showMouse = BoolValue(true);
+    ValueType textOutput = TextValue(L"{key}");
 
     bool mouseLeft = false;
     bool mouseRight = false;

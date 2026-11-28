@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "FPSCounter.h"
+#include "HudText.h"
 #include "client/Latite.h"
 
 FPSCounter::FPSCounter()
@@ -22,6 +23,8 @@ FPSCounter::FPSCounter()
     Setting::Condition advancedCondition("advanced");
     addSliderSetting("updateSpeed", L"Update speed", L"How often the counter refreshes, in seconds.", updateSpeed,
                      FloatValue(0.1f), FloatValue(5.f), FloatValue(0.1f), advancedCondition);
+    addSetting("textOutput", L"Text Output", L"How the counter is written. Variables: {fps}", textOutput,
+               advancedCondition);
 
     addSyncThemeSetting();
 }
@@ -58,7 +61,13 @@ void FPSCounter::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
         sampleStart = now;
     }
 
-    const std::wstring text = std::to_wstring(displayedFps) + L" FPS";
+    const std::wstring text = hudtext::format(std::get<TextValue>(textOutput).str,
+                                              { { L"fps", std::to_wstring(displayedFps) } });
+    if (text.empty()) {
+        rect.right = rect.left;
+        rect.bottom = rect.top;
+        return;
+    }
     const auto font = std::get<BoolValue>(bold) ? Renderer::FontSelection::PrimaryBold
                                                 : Renderer::FontSelection::PrimaryRegular;
 

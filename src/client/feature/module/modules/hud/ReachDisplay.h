@@ -21,6 +21,7 @@ private:
     ValueType bold = BoolValue(true);
     ValueType includeMobs = BoolValue(false);
     ValueType alwaysShow = BoolValue(false);
+    ValueType textOutput = TextValue(L"{reach} blocks");
 
     float lastReach = 0.f;
     bool hasHit = false;

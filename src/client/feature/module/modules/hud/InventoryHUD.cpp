@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "InventoryHUD.h"
+#include "HudText.h"
 #include "client/Latite.h"
 
 namespace {
@@ -27,10 +28,11 @@ void drawSlotBackground(DrawUtil& dc, d2d::Rect const& slot) {
 }
 
 void drawStackCount(DrawUtil& dc, d2d::Rect const& icon, SDK::ItemStack* stack,
-                    Renderer::FontSelection font, d2d::Color const& color) {
+                    Renderer::FontSelection font, d2d::Color const& color, std::wstring const& format) {
     if (!hasItem(stack) || stack->itemCount <= 1) return;
 
-    const std::wstring text = std::to_wstring(stack->itemCount);
+    const std::wstring text = hudtext::format(
+        format, { { L"count", std::to_wstring(stack->itemCount) } });
     d2d::Rect textRect { icon.left, icon.top + iconSize * 0.42f, icon.right - 1.f, icon.bottom - 1.f };
 
     // Subtle offset shadow keeps the count readable over bright item textures.
@@ -57,6 +59,8 @@ InventoryHUD::InventoryHUD()
     addSetting("textColor", L"Text colour", L"Colour of the stack counts.", textColor);
     addSetting("bold", L"Bold text", L"Draw the stack counts in a heavier weight.", bold);
     addSetting("showCounts", L"Show stack counts", L"Show the item count on stacked items.", showCounts);
+    addSetting("textOutput", L"Text Output",
+               L"How each stack count is written. Variables: {count}", textOutput, "showCounts"_istrue);
 
     addSyncThemeSetting();
 }
@@ -70,6 +74,7 @@ void InventoryHUD::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
                                                 : Renderer::FontSelection::PrimaryRegular;
     const d2d::Color countColor = std::get<ColorValue>(textColor).getMainColor();
     const bool drawCounts = std::get<BoolValue>(showCounts);
+    const std::wstring format = std::get<TextValue>(textOutput).str;
     const bool drawPlate = std::get<BoolValue>(plate);
     const float padX = drawPlate ? 7.f : 0.f;
     const float padY = drawPlate ? 6.f : 0.f;
@@ -119,7 +124,7 @@ void InventoryHUD::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
 
         if (drawCounts) {
             for (size_t i = 0; i < slots.size(); ++i) {
-                drawStackCount(dc, slots[i].icon, items[i], font, countColor);
+                drawStackCount(dc, slots[i].icon, items[i], font, countColor, format);
             }
         }
 
@@ -145,7 +150,7 @@ void InventoryHUD::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
 
     if (drawCounts) {
         for (size_t i = 0; i < slots.size(); ++i) {
-            drawStackCount(ctx, slots[i].icon, items[i], font, countColor);
+            drawStackCount(ctx, slots[i].icon, items[i], font, countColor, format);
         }
     }
 

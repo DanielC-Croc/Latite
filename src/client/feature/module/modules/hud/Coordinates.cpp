@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Coordinates.h"
+#include "HudText.h"
 #include "client/Latite.h"
 
 Coordinates::Coordinates()
@@ -16,19 +17,35 @@ Coordinates::Coordinates()
 
     addSetting("textColor", L"Text colour", L"Colour of the coordinates.", textColor);
     addSetting("bold", L"Bold text", L"Draw the coordinates in a heavier weight.", bold);
+    addSetting("textOutput", L"Text Output",
+               L"How the coordinates are written. Variables: {x}, {y}, {z}", textOutput);
 
     addSyncThemeSetting();
 }
 
 void Coordinates::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
-    std::wstring text = L"--";
+    const auto& pattern = std::get<TextValue>(textOutput).str;
+    std::wstring text;
 
     if (auto* player = SDK::ClientInstance::get()->getLocalPlayer()) {
         const auto& pos = player->getPos();
         // The game displays the block below the feet for Y, so match that.
-        text = L"X: " + std::to_wstring(static_cast<int>(std::floor(pos.x))) + L"  Y: " +
-               std::to_wstring(static_cast<int>(std::floor(pos.y)) - 1) + L"  Z: " +
-               std::to_wstring(static_cast<int>(std::floor(pos.z)));
+        text = hudtext::format(
+            pattern,
+            { { L"x", std::to_wstring(static_cast<int>(std::floor(pos.x))) },
+              { L"y", std::to_wstring(static_cast<int>(std::floor(pos.y)) - 1) },
+              { L"z", std::to_wstring(static_cast<int>(std::floor(pos.z))) } });
+    } else if (pattern == L"X: {x}  Y: {y}  Z: {z}") {
+        // Keep the old no-player placeholder until a world position exists.
+        text = L"--";
+    } else {
+        text = hudtext::format(pattern, { { L"x", L"--" }, { L"y", L"--" }, { L"z", L"--" } });
+    }
+
+    if (text.empty()) {
+        rect.right = rect.left;
+        rect.bottom = rect.top;
+        return;
     }
 
     const auto font = std::get<BoolValue>(bold) ? Renderer::FontSelection::PrimaryBold

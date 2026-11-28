@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ReachDisplay.h"
+#include "HudText.h"
 #include "client/Latite.h"
 #include "client/event/Eventing.h"
 #include "client/event/events/AttackEvent.h"
@@ -29,6 +30,7 @@ ReachDisplay::ReachDisplay()
     addSetting("bold", L"Bold text", L"Draw the reach in a heavier weight.", bold);
     addSetting("includeMobs", L"Include mobs", L"Show reach for mobs as well as players.", includeMobs);
     addSetting("alwaysShow", L"Always show", L"Keep the counter visible even without a recent hit.", alwaysShow);
+    addSetting("textOutput", L"Text Output", L"How the reach is written. Variables: {reach}", textOutput);
 
     Eventing::get().listen<AttackEvent, &ReachDisplay::onAttack>(this, 0, false);
 
@@ -97,8 +99,14 @@ void ReachDisplay::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
     const float shownReach = recent || inEditor ? lastReach : 0.f;
 
     std::wstringstream stream;
-    stream << std::fixed << std::setprecision(2) << shownReach << L" blocks";
-    const std::wstring text = stream.str();
+    stream << std::fixed << std::setprecision(2) << shownReach;
+    const std::wstring text =
+        hudtext::format(std::get<TextValue>(textOutput).str, { { L"reach", stream.str() } });
+    if (text.empty()) {
+        rect.right = rect.left;
+        rect.bottom = rect.top;
+        return;
+    }
 
     const auto font = std::get<BoolValue>(bold) ? Renderer::FontSelection::PrimaryBold
                                                 : Renderer::FontSelection::PrimaryRegular;

@@ -1745,3 +1745,22 @@ Added "Only show icon" to Arrow Counter, Totem Counter and Item Notifier. When e
 drawn without any count/name/amount text, and the counters imply the icon even if Show icon is off. The
 notifier keeps a text placeholder only in the HUD editor preview so the element can still be placed.
 Build: out/build/run-build.bat exit 0, Latite.dll 4,514,816 bytes at 14:29:08.
+
+=== Pass 71 - Variable-based HUD text output (2026-11-28) ===
+Added a shared {variable} formatter (modules/hud/HudText.h) and a Text Output setting to the HUD text
+modules: Arrow Counter {arrows}, Totem Counter {totems}, Item Notifier {item} {amount}, FPS Counter
+{fps}, CPS Counter {cps} {right}, Ping {ping}, Coordinates {x} {y} {z}, Combo Display {combo}, Reach
+Display {reach}, Effect Timer {effect} {level} {duration}, Inventory HUD {count}, Armor HUD {pieces},
+and Keystrokes {key} {pressed}. Defaults preserve the old output except FPS, which now defaults to
+"FPS {fps}" as requested. Unknown tokens stay literal; {{ and }} produce literal braces. Text Output
+is skipped by "Sync theme" because formats are module-specific.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,521,984 bytes at 14:31:48. Icon-only rollback commit: 362ae49b.
+
+=== Pass 72 - HUD text editor cleanup (2026-11-28) ===
+Removed the Only show icon settings from Arrow Counter, Totem Counter and Item Notifier; empty text
+output now collapses the HUD instead of drawing an empty plate. Added {icon} placement tokens to Arrow
+Counter, Totem Counter and Item Notifier, so the icon can be moved inside the formatted text. Removed
+CPS Show both clicks; {cps} and {right} are available in Text Output instead. TextBox now moves its
+caret when clicked inside the field. Added a live "Sync theme to module" selector and an apply button
+under the existing Sync theme action. Unknown tokens still stay literal; {{ and }} produce braces.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,538,880 bytes at 14:52:11.

@@ -19,6 +19,7 @@ private:
     ValueType bold = BoolValue(false);
     ValueType advanced = BoolValue(false);
     ValueType updateSpeed = FloatValue(1.f);
+    ValueType textOutput = TextValue(L"FPS {fps}");
 
     int displayedFps = 0;
     int frames = 0;

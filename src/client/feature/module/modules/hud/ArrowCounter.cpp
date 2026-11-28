@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ArrowCounter.h"
+#include "HudText.h"
 #include "client/Latite.h"
 #include "mc/common/entity/component/ActorEquipmentComponent.h"
 
@@ -54,7 +55,8 @@ ArrowCounter::ArrowCounter()
     addSetting("textColor", L"Text colour", L"Colour of the counter.", textColor);
     addSetting("bold", L"Bold text", L"Draw the counter in a heavier weight.", bold);
     addSetting("showIcon", L"Show icon", L"Draw the item icon next to the counter.", showIcon);
-    addSetting("onlyIcon", L"Only show icon", L"Show just the item icon, with no count text.", onlyIcon);
+    addSetting("textOutput", L"Text Output",
+               L"How the counter is written. Variables: {arrows}, {icon}", textOutput);
 
     addSyncThemeSetting();
 }
@@ -69,39 +71,57 @@ void ArrowCounter::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
         count = countArrows(player, &iconStack);
     }
 
-    const bool iconOnly = std::get<BoolValue>(onlyIcon);
-    const std::wstring text = iconOnly ? std::wstring()
-                                       : (hasPlayer ? L"Arrows: " + std::to_wstring(count) : L"Arrows: --");
     const auto font = std::get<BoolValue>(bold) ? Renderer::FontSelection::PrimaryBold
                                                 : Renderer::FontSelection::PrimaryRegular;
+    const std::wstring pattern = std::get<TextValue>(textOutput).str;
+    // An explicit {icon} token asks for the icon even when the automatic
+    // Show icon option is off.
+    const bool iconEnabled = std::get<BoolValue>(showIcon) || hudtext::splitIcon(pattern).hasIcon;
+    const bool canIcon = hasPlayer && iconStack != nullptr && iconEnabled;
+    const auto layout = hudtext::layoutIconText(
+        ctx, pattern, { { L"arrows", hasPlayer ? std::to_wstring(count) : std::wstring(L"--") } }, canIcon,
+        iconSize, iconGap, font, textSize);
+
+    // An empty format must not leave a plate behind. {icon} is the only way to
+    // ask for an icon without any text.
+    if (!layout.visible()) {
+        rect.right = rect.left;
+        rect.bottom = rect.top;
+        backdropBox = {};
+        backdropIconPos = {};
+        backdropIconShown = false;
+        mcBackdropDrawn = false;
+        return;
+    }
+
     const bool drawPlate = std::get<BoolValue>(plate);
     const float padX = drawPlate ? 7.f : 0.f;
     const float padY = drawPlate ? 3.f : 0.f;
-    const bool canIcon =
-        hasPlayer && iconStack != nullptr && (std::get<BoolValue>(showIcon) || iconOnly);
+    d2d::Rect box { 0.f, 0.f, layout.width + padX * 2.f, layout.height + padY * 2.f };
+    const d2d::Color textCol = std::get<ColorValue>(textColor).getMainColor();
+
+    auto drawTextPart = [&](DrawUtil& draw, std::wstring const& part, float x, float width) {
+        if (part.empty() || width <= 0.f) return;
+        draw.drawText({ padX + x, 0.f, padX + x + width, box.bottom }, part, textCol, font, textSize,
+                      DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+    };
 
     if (ctx.isMinecraft()) {
         auto& dc = static_cast<MCDrawUtil&>(ctx);
-        const float textOffset = canIcon ? (text.empty() ? iconSize : iconSize + iconGap) : 0.f;
-        const Vec2 measured = dc.getTextSize(text, font, textSize, false);
-        const float contentH = std::max(measured.y, canIcon ? iconSize : 0.f);
-        d2d::Rect box { 0.f, 0.f, textOffset + measured.x + padX * 2.f, contentH + padY * 2.f };
-
         if (drawPlate) {
             d2d::Color fill = std::get<ColorValue>(plateColor).getMainColor();
             fill.a *= static_cast<float>(std::get<FloatValue>(plateOpacity));
             dc.fillRoundedRectangle(box, fill, 5.f);
         }
-        if (canIcon) {
+        if (layout.iconShown) {
             // Flush the batched plate first, otherwise the icon can end up
             // underneath it.
             dc.flush(false, true);
-            dc.drawItem(iconStack, { padX, (box.getHeight() - iconSize) / 2.f }, iconSize / 48.f);
+            dc.drawItem(iconStack, { padX + layout.iconX, (box.getHeight() - iconSize) / 2.f }, iconSize / 48.f);
         }
 
-        dc.drawText({ padX + textOffset, 0.f, box.right - padX, box.bottom }, text,
-                    std::get<ColorValue>(textColor).getMainColor(), font, textSize, DWRITE_TEXT_ALIGNMENT_CENTER,
-                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+        drawTextPart(dc, layout.before, layout.beforeX, layout.beforeWidth);
+        drawTextPart(dc, layout.after, layout.afterX, layout.afterWidth);
 
         rect.right = rect.left + box.right;
         rect.bottom = rect.top + box.bottom;
@@ -110,25 +130,19 @@ void ArrowCounter::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
         return;
     }
 
-    const bool withIcon = mcBackdropDrawn && canIcon;
-    const float textOffset = withIcon ? (text.empty() ? iconSize : iconSize + iconGap) : 0.f;
-    const Vec2 measured = ctx.getTextSize(text, font, textSize, false);
-    const float contentH = std::max(measured.y, withIcon ? iconSize : 0.f);
-    d2d::Rect box { 0.f, 0.f, textOffset + measured.x + padX * 2.f, contentH + padY * 2.f };
-
     backdropBox = box;
-    backdropIconPos = { padX, (box.getHeight() - iconSize) / 2.f };
+    backdropIconPos = { padX + layout.iconX, (box.getHeight() - iconSize) / 2.f };
     backdropIconSize = iconSize;
+    backdropIconShown = layout.iconShown;
 
-    if (drawPlate && !withIcon) {
+    if (drawPlate && !layout.iconShown) {
         d2d::Color fill = std::get<ColorValue>(plateColor).getMainColor();
         fill.a *= static_cast<float>(std::get<FloatValue>(plateOpacity));
         ctx.fillRoundedRectangle(box, fill, 5.f);
     }
 
-    ctx.drawText({ padX + textOffset, 0.f, box.right - padX, box.bottom }, text,
-                 std::get<ColorValue>(textColor).getMainColor(), font, textSize, DWRITE_TEXT_ALIGNMENT_CENTER,
-                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+    drawTextPart(ctx, layout.before, layout.beforeX, layout.beforeWidth);
+    drawTextPart(ctx, layout.after, layout.afterX, layout.afterWidth);
 
     rect.right = rect.left + box.right;
     rect.bottom = rect.top + box.bottom;
@@ -143,9 +157,7 @@ void ArrowCounter::renderMcBackdrop(MCDrawUtil& dc) {
         countArrows(player, &iconStack);
     }
     mcBackdropDrawn = false;
-    if ((!std::get<BoolValue>(showIcon) && !std::get<BoolValue>(onlyIcon)) || !iconStack ||
-        backdropBox.getWidth() <= 0.f)
-        return;
+    if (!backdropIconShown || !iconStack || backdropBox.getWidth() <= 0.f) return;
 
     if (std::get<BoolValue>(plate)) {
         d2d::Color fill = std::get<ColorValue>(plateColor).getMainColor();

@@ -29,6 +29,7 @@ private:
     ValueType bold = BoolValue(false);
     ValueType showIcon = BoolValue(true);
     ValueType iconSize = FloatValue(18.f);
+    ValueType textOutput = TextValue(L"{effect} {level}  {duration}");
 
     std::map<int, Effect> effects;
     uint64_t trackedRuntimeId = 0;

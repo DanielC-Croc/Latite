@@ -17,10 +17,11 @@ private:
     ValueType textColor = ColorValue(1.f, 1.f, 1.f, 1.f);
     ValueType bold = BoolValue(false);
     ValueType showIcon = BoolValue(true);
-    ValueType onlyIcon = BoolValue(false);
+    ValueType textOutput = TextValue(L"Totems: {totems}");
 
     d2d::Rect backdropBox {};
     Vec2 backdropIconPos {};
     float backdropIconSize = 28.f;
     bool mcBackdropDrawn = false;
+    bool backdropIconShown = false;
 };

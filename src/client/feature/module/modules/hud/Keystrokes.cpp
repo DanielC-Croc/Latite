@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Keystrokes.h"
+#include "HudText.h"
 #include "client/Latite.h"
 #include "client/input/Keyboard.h"
 #include "client/event/events/ClickEvent.h"
@@ -38,6 +39,8 @@ Keystrokes::Keystrokes()
     addSetting("pressedColor", L"Pressed colour", L"Fill of keys while they are held.", pressedColor);
     addSetting("showSpace", L"Show space bar", L"Show the space bar below the movement keys.", showSpace);
     addSetting("showMouse", L"Show mouse buttons", L"Show LMB and RMB below the keyboard keys.", showMouse);
+    addSetting("textOutput", L"Text Output",
+               L"How each key label is written. Variables: {key}, {pressed}", textOutput);
 
     addSyncThemeSetting();
 }
@@ -105,6 +108,9 @@ void Keystrokes::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
 
     auto drawKey = [&](float x, int row, float width, std::wstring const& label, bool down) {
         d2d::Rect key { x, rowTop(row), x + width, rowTop(row) + keyHeight };
+        const std::wstring formatted = hudtext::format(
+            std::get<TextValue>(textOutput).str,
+            { { L"key", label }, { L"pressed", down ? L"1" : L"0" } });
 
         ctx.fillRoundedRectangle(key, down ? pressedFill : keyFill, keyRadius);
 
@@ -119,7 +125,7 @@ void Keystrokes::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
             keyLabel = d2d::Color(0.04f, 0.04f, 0.04f, 0.95f);
         }
 
-        ctx.drawText(key, label, keyLabel, font, labelSize, DWRITE_TEXT_ALIGNMENT_CENTER,
+        ctx.drawText(key, formatted, keyLabel, font, labelSize, DWRITE_TEXT_ALIGNMENT_CENTER,
                      DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
     };
 

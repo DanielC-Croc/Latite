@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ComboDisplay.h"
+#include "HudText.h"
 #include "client/Latite.h"
 #include "client/event/Eventing.h"
 #include "client/event/events/AttackEvent.h"
@@ -26,6 +27,7 @@ ComboDisplay::ComboDisplay()
     addSetting("includeMobs", L"Include mobs", L"Count hits on mobs as well as players.", includeMobs);
     addSetting("alwaysShow", L"Always show", L"Keep the counter visible even without a combo.",
                alwaysShow);
+    addSetting("textOutput", L"Text Output", L"How the combo is written. Variables: {combo}", textOutput);
 
     Eventing::get().listen<AttackEvent, &ComboDisplay::onAttack>(this, 0, false);
     Eventing::get().listen<UpdateEvent, &ComboDisplay::onUpdate>(this, 0, false);
@@ -138,7 +140,13 @@ void ComboDisplay::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
         return;
     }
 
-    const std::wstring text = std::to_wstring(combo) + L" Combo";
+    const std::wstring text =
+        hudtext::format(std::get<TextValue>(textOutput).str, { { L"combo", std::to_wstring(combo) } });
+    if (text.empty()) {
+        rect.right = rect.left;
+        rect.bottom = rect.top;
+        return;
+    }
     const auto font = std::get<BoolValue>(bold) ? Renderer::FontSelection::PrimaryBold
                                                 : Renderer::FontSelection::PrimaryRegular;
 

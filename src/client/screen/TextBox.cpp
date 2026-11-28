@@ -56,6 +56,26 @@ void TextBox::setText(std::wstring const& str) {
     if (place > str.size()) place = static_cast<int>(str.size());
 }
 
+void TextBox::setCaretFromMouse(DrawUtil& dc, float mouseX) {
+    const float textSize = rect.getHeight() * 0.7f;
+    const bool rtl = isRightToLeftText();
+
+    int best = 0;
+    float bestDistance = 1e30f;
+    for (int i = 0; i <= static_cast<int>(text.size()); ++i) {
+        const Vec2 beforeCaret = dc.getTextSize(text.substr(0, i), Renderer::FontSelection::PrimaryRegular, textSize);
+        const float caretX = rtl ? rect.right - beforeCaret.x - 2.f : rect.left + beforeCaret.x;
+        const float distance = std::abs(mouseX - caretX);
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            best = i;
+        }
+    }
+
+    place = best;
+    startTime = std::chrono::high_resolution_clock::now();
+}
+
 void TextBox::reset() {
     text.clear();
     place = 0;

@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ItemNotifier.h"
+#include "HudText.h"
 #include "client/event/Eventing.h"
 #include "client/event/events/UpdateEvent.h"
 #include "mc/common/client/game/ClientInstance.h"
@@ -113,7 +114,8 @@ ItemNotifier::ItemNotifier()
     addSetting("bold", L"Bold text", L"Draw the names in a heavier weight.", bold);
     addSliderSetting("duration", L"Duration", L"How long each notification stays on screen.", duration,
                      FloatValue(1.f), FloatValue(8.f), FloatValue(0.5f));
-    addSetting("onlyIcon", L"Only show icon", L"Show just the item icon, with no name or amount text.", onlyIcon);
+    addSetting("textOutput", L"Text Output",
+               L"Format of each notification. Variables: {item} name, {amount} gained, {icon}", textOutput);
 
     Eventing::get().listen<UpdateEvent, &ItemNotifier::onUpdate>(this, 0, false);
     addSyncThemeSetting();
@@ -164,7 +166,8 @@ void ItemNotifier::onUpdate(Event&) {
 
         Toast toast;
         toast.key = key;
-        toast.text = util::StrToWStr(nameIt->second) + L" x" + std::to_wstring(count - previous);
+        toast.name = util::StrToWStr(nameIt->second);
+        toast.amount = count - previous;
         toast.created = std::chrono::steady_clock::now();
         toasts.push_back(std::move(toast));
     }
@@ -200,10 +203,10 @@ void ItemNotifier::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
     const auto font = std::get<BoolValue>(bold) ? Renderer::FontSelection::PrimaryBold
                                                 : Renderer::FontSelection::PrimaryRegular;
     const bool drawPlate = std::get<BoolValue>(plate);
-    const bool iconOnly = std::get<BoolValue>(onlyIcon);
+    const std::wstring format = std::get<TextValue>(textOutput).str;
 
     struct Row {
-        std::wstring text;
+        hudtext::IconLayout layout;
         SDK::ItemStack* stack = nullptr;
         std::string key;
         float alpha = 1.f;
@@ -212,7 +215,9 @@ void ItemNotifier::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
     rows.reserve(preview ? 1 : toasts.size());
 
     if (preview) {
-        rows.push_back({ L"Item Notifier", nullptr, {}, 1.f });
+        const auto layout = hudtext::layoutIconText(
+            ctx, format, { { L"item", L"Item" }, { L"amount", L"1" } }, false, iconSize, iconGap, font, textSize);
+        if (layout.visible()) rows.push_back({ layout, nullptr, {}, 1.f });
     } else {
         for (auto const& toast : toasts) {
             const float age = std::chrono::duration<float>(now - toast.created).count();
@@ -222,31 +227,43 @@ void ItemNotifier::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
             // Resolve the stack now instead of keeping a pointer across frames;
             // inventory updates can move the stack after a pickup.
             SDK::ItemStack* stack = findStack(toast.key);
-            rows.push_back({ toast.text, stack, toast.key, alpha });
+            const auto layout = hudtext::layoutIconText(
+                ctx, format, { { L"item", toast.name }, { L"amount", std::to_wstring(toast.amount) } },
+                stack != nullptr, iconSize, iconGap, font, textSize);
+            if (layout.visible()) rows.push_back({ layout, stack, toast.key, alpha });
         }
+    }
+
+    if (rows.empty()) {
+        backdropIcons.clear();
+        rect.right = rect.left;
+        rect.bottom = rect.top;
+        return;
     }
 
     float contentWidth = 0.f;
     float contentHeight = 0.f;
-    std::vector<float> rowHeights;
-    rowHeights.reserve(rows.size());
-
-    const bool showText = !iconOnly || preview;
-
     for (auto const& row : rows) {
-        const bool hasIcon = row.stack != nullptr;
-        const Vec2 measured = showText ? ctx.getTextSize(row.text, font, textSize, false) : Vec2 {};
-        const float rowHeight = std::max(hasIcon ? iconSize : 0.f, measured.y);
-        rowHeights.push_back(rowHeight);
-        const float iconOffset = hasIcon ? (showText ? iconSize + iconGap : iconSize) : 0.f;
-        contentWidth = std::max(contentWidth, measured.x + iconOffset);
-        contentHeight += rowHeight;
+        contentWidth = std::max(contentWidth, row.layout.width);
+        contentHeight += row.layout.height;
     }
     if (rows.size() > 1) contentHeight += rowGap * static_cast<float>(rows.size() - 1);
 
     const float totalWidth = contentWidth + padX * 2.f;
     const float totalHeight = contentHeight + padY * 2.f;
     d2d::Rect box { 0.f, 0.f, totalWidth, totalHeight };
+
+    auto drawRowText = [&](DrawUtil& draw, Row const& row, float y) {
+        d2d::Color color = std::get<ColorValue>(textColor).getMainColor();
+        color.a *= row.alpha;
+        auto drawPart = [&](std::wstring const& part, float x, float width) {
+            if (part.empty() || width <= 0.f) return;
+            draw.drawText({ padX + x, y, padX + x + width, y + row.layout.height }, part, color, font, textSize,
+                          DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+        };
+        drawPart(row.layout.before, row.layout.beforeX, row.layout.beforeWidth);
+        drawPart(row.layout.after, row.layout.afterX, row.layout.afterWidth);
+    };
 
     if (ctx.isMinecraft()) {
         auto& dc = static_cast<MCDrawUtil&>(ctx);
@@ -260,23 +277,14 @@ void ItemNotifier::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
         }
 
         float y = padY;
-        for (std::size_t i = 0; i < rows.size(); ++i) {
-            const auto& row = rows[i];
-            const float textOffset = row.stack ? iconSize + iconGap : 0.f;
-            if (row.stack && hasItem(row.stack)) {
-                dc.drawItem(row.stack, { padX, y + (rowHeights[i] - iconSize) / 2.f }, iconSize / 48.f,
-                            row.alpha);
+        for (auto const& row : rows) {
+            if (row.layout.iconShown && row.stack && hasItem(row.stack)) {
+                dc.drawItem(row.stack,
+                            { padX + row.layout.iconX, y + (row.layout.height - iconSize) / 2.f },
+                            iconSize / 48.f, row.alpha);
             }
-
-            if (showText) {
-                d2d::Color color = std::get<ColorValue>(textColor).getMainColor();
-                color.a *= row.alpha;
-                dc.drawText({ padX + textOffset, y, box.right - padX, y + rowHeights[i] }, row.text, color,
-                            font, textSize, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                            false);
-            }
-
-            y += rowHeights[i] + rowGap;
+            drawRowText(dc, row, y);
+            y += row.layout.height + rowGap;
         }
 
         backdropIcons.clear();
@@ -294,21 +302,14 @@ void ItemNotifier::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
 
     backdropIcons.clear();
     float y = padY;
-    for (std::size_t i = 0; i < rows.size(); ++i) {
-        const auto& row = rows[i];
-        const float textOffset = row.stack ? iconSize + iconGap : 0.f;
-        if (row.stack && hasItem(row.stack)) {
-            backdropIcons.push_back({ row.key, { padX, y + (rowHeights[i] - iconSize) / 2.f }, iconSize, row.alpha });
+    for (auto const& row : rows) {
+        if (row.layout.iconShown && row.stack && hasItem(row.stack)) {
+            backdropIcons.push_back({ row.key,
+                                      { padX + row.layout.iconX, y + (row.layout.height - iconSize) / 2.f },
+                                      iconSize, row.alpha });
         }
-
-        if (showText) {
-            d2d::Color color = std::get<ColorValue>(textColor).getMainColor();
-            color.a *= row.alpha;
-            ctx.drawText({ padX + textOffset, y, box.right - padX, y + rowHeights[i] }, row.text, color, font,
-                         textSize, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
-        }
-
-        y += rowHeights[i] + rowGap;
+        drawRowText(ctx, row, y);
+        y += row.layout.height + rowGap;
     }
 
     rect.right = rect.left + box.right;

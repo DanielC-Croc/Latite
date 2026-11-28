@@ -427,6 +427,9 @@ public:
 
     std::optional<std::function<void(Setting&)>> callback;
     std::optional<std::function<void(Setting&)>> userUpdateCallback;
+    // Runs before the setting is drawn. Used by settings whose choices come
+    // from the live module list.
+    std::function<void()> beforeRender;
     std::optional<std::function<void()>> action;
     // Set by two-step actions: while it returns true the button draws its
     // "click again to confirm" state.

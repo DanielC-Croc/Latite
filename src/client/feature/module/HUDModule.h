@@ -2,6 +2,8 @@
 #include "Module.h"
 #include "util/DrawContext.h"
 #include <chrono>
+#include <string>
+#include <vector>
 #include <nlohmann/json.hpp>
 
 class HUDModule : public Module {
@@ -107,8 +109,17 @@ public:
 
 private:
     void applyThemeToAll();
+    void applyThemeTo(HUDModule& target);
+    void applyThemeToTarget();
+    void refreshSyncThemeTargets();
     [[nodiscard]] bool isSyncArmed();
+    [[nodiscard]] bool isTargetSyncArmed();
+
+    EnumData syncThemeTargets;
+    std::vector<std::string> syncThemeTargetNames;
 
     bool syncArmed = false;
     std::chrono::steady_clock::time_point syncArmedAt {};
+    bool targetSyncArmed = false;
+    std::chrono::steady_clock::time_point targetSyncArmedAt {};
 };
