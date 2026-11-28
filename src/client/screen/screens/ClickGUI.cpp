@@ -565,8 +565,8 @@ bool isVisualSetting(Setting& set) {
 
     const std::string name = set.name();
     return name == "plate" || name == "plateColor" || name == "plateOpacity" || name == "textColor" ||
-           name == "bold" || name == "showIcon" || name == "iconSize" || name == "forceMinecraftRend" ||
-           name == "syncTheme";
+           name == "bold" || name == "showIcon" || name == "iconSize" || name == "keyColor" ||
+           name == "pressedColor" || name == "forceMinecraftRend" || name == "syncTheme";
 }
 }
 

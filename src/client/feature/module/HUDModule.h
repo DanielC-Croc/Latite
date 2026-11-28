@@ -23,13 +23,15 @@ public:
             ->visible = false;
 
         // Per-axis size multipliers set by dragging the HUD editor's resize
-        // handle. The Size setting stays a uniform master multiplier.
+        // handle. The uniform scale is adjusted by the HUD editor's wheel, so
+        // the setting stays persisted but is hidden from the settings panel.
         addSetting("sizeX", L"Size X", L"<internal setting>", sizeX)->visible = false;
         addSetting("sizeY", L"Size Y", L"<internal setting>", sizeY)->visible = false;
 
         if (resizable)
             addSliderSetting("scale", LocalizeString::get("client.hudmodule.props.size.name"), L"", scale,
-                             FloatValue(min_scale), FloatValue(max_scale), FloatValue(0.05f));
+                             FloatValue(min_scale), FloatValue(max_scale), FloatValue(0.05f))
+                ->visible = false;
         addSetting("forceMinecraftRend", LocalizeString::get("client.hudmodule.props.forceMcRend.name"),
                    LocalizeString::get("client.hudmodule.props.forceMcRend.desc"), forceMCRend);
     }

@@ -1213,3 +1213,78 @@ Changed
 
 Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
 (4,395,008 bytes). Uncommitted pending in-game verification.
+=== Pass 39 - Keystrokes HUD (2026-11-28) ===
+User: start the Keystrokes read-only module. Not committed until verified in game.
+
+Changed
+    src/client/feature/module/modules/hud/Keystrokes.*
+        - Compact keyboard grid: W over A/S/D, then Shift/Space, then LMB/RMB.
+        - Reads WASD, Space and both Shift keys from Latite's Keyboard state.
+        - Left/right mouse state is tracked from ClickEvent at high priority, so
+          releases over a menu do not leave a key stuck.
+        - Pressed keys use a separate pressed fill; labels auto-switch to dark
+          on a bright pressed fill for contrast.
+        - Same plate, text colour, bold and size options as the other HUDs.
+        - Visuals: Key colour, Pressed colour. Basic: Show mouse buttons.
+    src/client/feature/module/ModuleManager.cpp
+        - Registers Keystrokes.
+    src/client/screen/screens/ClickGUI.cpp
+        - Key colour and Pressed colour join the collapsible Visuals group.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,404,736 bytes). Uncommitted pending in-game verification.
+=== Pass 40 - Keystrokes space toggle, no Shift key (2026-11-28) ===
+User: remove the Shift key, keep Space (centered), and add a Show space bar
+toggle like Show mouse buttons. Not committed until verified in game.
+
+Changed
+    src/client/feature/module/modules/hud/Keystrokes.*
+        - Removed the Shift key and its held-state checks.
+        - Space is a single centered key, keeping its previous width.
+        - New Show space bar basic setting, default on.
+        - Layout rows now collapse when Space and/or the mouse row is hidden;
+          the mouse row moves up under Space when needed.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,405,248 bytes). Uncommitted pending in-game verification.
+=== Pass 41 - Keystrokes space width, hidden Scale, Ctrl aspect resize (2026-11-28) ===
+User: make Space span the whole keystroke width, remove the redundant Scale
+setting (the HUD editor already handles scale), and make Ctrl-resizing scale
+both axes together. Not committed until verified in game.
+
+Changed
+    src/client/feature/module/modules/hud/Keystrokes.cpp
+        - Space is a full-width bar again, so SPACE no longer wraps/cuts off.
+    src/client/feature/module/HUDModule.h
+        - The uniform Scale slider is hidden from the settings panel; it remains
+          serialized so HUD editor wheel scaling persists.
+    src/client/screen/screens/HUDEditor.*
+        - Captures the starting per-axis size multipliers when a resize begins.
+        - Holding Ctrl during a corner drag now uses the dominant drag axis to
+          derive one factor and applies it to both size axes, preserving aspect.
+        - Without Ctrl, resizing remains independent per axis.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,405,760 bytes). Uncommitted pending in-game verification.
+=== Pass 42 - Armor HUD (2026-11-28) ===
+User: show equipped armor side by side or top to bottom, durability bars under
+each piece, armor trims, and an optional offhand item. Not committed until
+verified in game.
+
+Changed
+    src/client/feature/module/modules/hud/ArmorHUD.*
+        - Four equipped armor slots (head, chest, legs, feet) in the selected
+          horizontal or vertical layout.
+        - Optional offhand slot appended after the armor.
+        - Real ItemStacks are passed to the game GUI item renderer, so armor
+          trim overlays, glint and icon variants match the inventory texture.
+        - Durability bar under every item that has max damage, green/yellow/red
+          by remaining durability.
+        - No-armor fallback message so the HUD remains visible/editable.
+        - Plate, text colour and bold use the shared HUD styling and Visuals
+          grouping; Empty message is only the fallback text.
+    src/client/feature/module/ModuleManager.cpp
+        - Registers ArmorHUD.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,420,096 bytes). Uncommitted pending in-game verification.

@@ -12,6 +12,7 @@
 #include "client/feature/module/ModuleManager.h"
 #include "client/feature/module/HUDModule.h"
 #include "client/feature/module/script/JsHudModule.h"
+#include "client/input/Keyboard.h"
 #include "../ScreenManager.h"
 
 #include "mc/common/client/gui/controls/VisualTree.h"
@@ -407,9 +408,28 @@ void HUDEditor::doResize(Vec2 const& cursorPos) {
     const float step = std::max(1.f, Latite::get().getHudResizeStep());
     const float base = std::max(0.01f, resizeMod->getScale());
 
-    // Both axes follow the mouse independently: sideways changes width, vertical
-    // changes height, diagonal changes both. Quantising to the step keeps a
-    // couple of pixels of jitter from changing anything.
+    // Holding Ctrl locks the aspect ratio: the dominant drag axis chooses one
+    // factor, then both size multipliers use it. Without Ctrl both axes follow
+    // the mouse independently. Quantising to the step keeps a couple of pixels
+    // of jitter from changing anything.
+    auto& keyboard = Latite::getKeyboard();
+    const bool uniform = keyboard.isKeyDown(VK_CONTROL) || keyboard.isKeyDown(VK_LCONTROL) ||
+                         keyboard.isKeyDown(VK_RCONTROL);
+
+    if (uniform) {
+        const float startWidth = std::max(1.f, resizeStartWidth);
+        const float startHeight = std::max(1.f, resizeStartHeight);
+        const bool useWidth = std::abs(dx) / startWidth >= std::abs(dy) / startHeight;
+        const float start = useWidth ? startWidth : startHeight;
+        const float delta = useWidth ? dx : dy;
+        const float target = std::max(step, start + std::round(delta / step) * step);
+        const float factor = std::max(0.05f, target / start);
+
+        resizeMod->setSizeX(resizeStartSizeX * factor);
+        resizeMod->setSizeY(resizeStartSizeY * factor);
+        return;
+    }
+
     if (resizeNaturalWidth > 0.f) {
         const float target = std::max(step, resizeStartWidth + std::round(dx / step) * step);
         resizeMod->setSizeX(target / resizeNaturalWidth / base);
@@ -462,6 +482,9 @@ void HUDEditor::doDragging() {
         resizeStartHeight = hud->getRect().getHeight();
         resizeNaturalWidth = hud->getRectNonScaled().getWidth();
         resizeNaturalHeight = hud->getRectNonScaled().getHeight();
+        const float baseScale = std::max(0.01f, hud->getScale());
+        resizeStartSizeX = hud->getScaleX() / baseScale;
+        resizeStartSizeY = hud->getScaleY() / baseScale;
         grabbed = true;
     });
     if (grabbed) return;

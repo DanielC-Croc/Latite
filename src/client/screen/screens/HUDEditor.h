@@ -40,6 +40,8 @@ private:
     float resizeStartHeight = 0.f;
     float resizeNaturalWidth = 0.f;
     float resizeNaturalHeight = 0.f;
+    float resizeStartSizeX = 1.f;
+    float resizeStartSizeY = 1.f;
 
     float anim = 0.f;
     Vec2 dragOffset = {};
