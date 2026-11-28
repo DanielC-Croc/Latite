@@ -8,6 +8,7 @@
 #include "modules/hud/Ping.h"
 #include "modules/hud/TotemCounter.h"
 #include "modules/hud/ArrowCounter.h"
+#include "modules/hud/EffectTimer.h"
 #include "modules/hud/FPSCounter.h"
 
 // Built-in modules. Register new ones here: everything else (ClickGUI listing,
@@ -21,6 +22,7 @@ ModuleManager::ModuleManager() {
     this->items.push_back(std::make_shared<Ping>());
     this->items.push_back(std::make_shared<TotemCounter>());
     this->items.push_back(std::make_shared<ArrowCounter>());
+    this->items.push_back(std::make_shared<EffectTimer>());
 
     for (auto& mod : items) {
         mod->onInit();

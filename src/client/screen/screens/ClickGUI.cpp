@@ -559,6 +559,17 @@ void ClickGUI::renderEmptyState(D2DUtil& dc, d2d::Rect const& region, GuiNode& n
     }
 }
 
+namespace {
+bool isVisualSetting(Setting& set) {
+    if (set.visual) return true;
+
+    const std::string name = set.name();
+    return name == "plate" || name == "plateColor" || name == "plateOpacity" || name == "textColor" ||
+           name == "bold" || name == "showIcon" || name == "iconSize" || name == "forceMinecraftRend" ||
+           name == "syncTheme";
+}
+}
+
 float ClickGUI::drawModuleCard(D2DUtil& dc, Module* mod, d2d::Rect const& tile, Vec2 const& cursorPos) {
     auto* backBuffer = Latite::getRenderer().getBitmap();
 
@@ -593,7 +604,7 @@ float ClickGUI::drawModuleCard(D2DUtil& dc, Module* mod, d2d::Rect const& tile, 
             y = descRect.bottom + px(GuiTheme::spaceSm);
         }
 
-        mod->settings->forEach([&](std::shared_ptr<Setting> set) {
+        auto drawRow = [&](std::shared_ptr<Setting> set) {
             if (!set->visible) return;
 
             const bool conditionMet = set->shouldRender(*mod->settings);
@@ -609,7 +620,56 @@ float ClickGUI::drawModuleCard(D2DUtil& dc, Module* mod, d2d::Rect const& tile, 
                 if (disabled) disabledRows.push_back({ y, newY });
                 y = newY + px(GuiTheme::spaceSm);
             }
+        };
+
+        // Basics stay visible; look-and-feel settings live under one collapsible
+        // header so a card does not fill the whole page.
+        mod->settings->forEach([&](std::shared_ptr<Setting> set) {
+            if (!isVisualSetting(*set)) drawRow(set);
         });
+
+        bool hasVisuals = false;
+        mod->settings->forEach([&](std::shared_ptr<Setting> set) {
+            if (set->visible && isVisualSetting(*set)) hasVisuals = true;
+        });
+
+        if (hasVisuals) {
+            const float headerHeight = px(24.f);
+            d2d::Rect visualsHeader { header.left + pad, y, header.right - pad, y + headerHeight };
+            bool expanded = expandedVisuals.contains(mod->name());
+            const bool hovered = shouldSelect(visualsHeader, cursorPos);
+
+            dc.fillRoundedRectangle(visualsHeader, hovered ? theme.hover : theme.track,
+                                    px(style.controlRadius));
+            dc.drawSingleLineFitted({ visualsHeader.left + px(10.f), visualsHeader.top,
+                                      visualsHeader.right - px(26.f), visualsHeader.bottom },
+                                    L"Visuals", theme.mutedAt(GuiTheme::alphaTextDescription),
+                                    FontSelection::PrimaryRegular, px(11.f), DWRITE_TEXT_ALIGNMENT_LEADING,
+                                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+            dc.drawSingleLineFitted({ visualsHeader.right - px(22.f), visualsHeader.top,
+                                      visualsHeader.right - px(8.f), visualsHeader.bottom },
+                                    expanded ? L"-" : L"+", theme.mutedAt(GuiTheme::alphaTextMuted),
+                                    FontSelection::PrimaryRegular, px(13.f), DWRITE_TEXT_ALIGNMENT_CENTER,
+                                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+
+            if (hovered && justClicked[0]) {
+                if (expanded) {
+                    expandedVisuals.erase(mod->name());
+                } else {
+                    expandedVisuals.insert(mod->name());
+                }
+                expanded = !expanded;
+                playClickSound();
+            }
+
+            y = visualsHeader.bottom + (expanded ? px(GuiTheme::spaceSm) : 0.f);
+
+            if (expanded) {
+                mod->settings->forEach([&](std::shared_ptr<Setting> set) {
+                    if (isVisualSetting(*set)) drawRow(set);
+                });
+            }
+        }
 
         settingsBottom = y;
     }

@@ -52,7 +52,7 @@ are all done.
   4. Item tooltip       - hover an item to show durability and tags, Java-style.
   5. Arrow counter      - arrows available, and which kind.
   6. Totem counter      - totems of undying held/in inventory.
-  7. Potion counter     - active potion effects and remaining time.
+  7. Effect timer       - active potion effects and remaining time.
   8. Keystrokes         - WASD, jump, sneak and mouse buttons.
 
 Work through them easiest to hardest, one at a time, building after each.

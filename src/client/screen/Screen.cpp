@@ -59,9 +59,10 @@ void Screen::setTooltip(std::optional<std::wstring> newTooltip) {
 
 void Screen::onClick(Event& evGeneric) {
     auto& ev = reinterpret_cast<ClickEvent&>(evGeneric);
-    // Button 1 = left, 2 = right, 4 = middle; everything else is ignored.
+    // Button 1 = left, 2 = right, 3 = middle; 4 is the wheel and is handled by
+    // the screen's scroll code (it must not be treated as a mouse button).
     const int button = ev.getMouseButton();
-    const int slot = button == 2 ? 1 : (button == 4 ? 2 : (button == 1 ? 0 : -1));
+    const int slot = button == 2 ? 1 : (button == 3 ? 2 : (button == 1 ? 0 : -1));
     if (slot >= 0) {
         if (isActive()) {
             if (ev.isDown()) this->activeMouseButtons[slot] = ev.isDown();

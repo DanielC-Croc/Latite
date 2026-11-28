@@ -44,6 +44,7 @@ void HUDModule::addSyncThemeSetting() {
         "syncTheme", L"Sync theme to all HUDs",
         L"Copies this module's exact theme and settings (colours, plate, text) to every other HUD "
         L"module. Position, size and keybind stay as they are. Click again to confirm.");
+    set->visual = true;
     set->ownedValue = std::make_unique<ValueType>(ActionValue {});
     set->value = set->ownedValue.get();
     set->defaultValue = ActionValue {};

@@ -187,6 +187,7 @@ private:
     std::vector<GuiNode> tree;
     std::string selectedNodeId;
     std::set<std::string> expandedModules;
+    std::set<std::string> expandedVisuals;
     // One layout for every page: changing it anywhere changes it everywhere.
     GuiLayout globalLayout = GuiLayout::Grid;
 

@@ -1133,3 +1133,83 @@ Changed
 
 Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
 (4,372,480 bytes). Uncommitted pending in-game verification.
+=== Pass 36 - Potion counter from MobEffect packets (2026-11-28) ===
+User: wanted the potion counter next; no effect API exists in the SDK.
+
+Added
+    src/client/feature/module/modules/hud/PotionCounter.h/.cpp
+        - Listens to PacketReceiveEvent with callWhenInactive, matches packet
+          0x1C (MobEffect), ignores other entities by comparing the packet's
+          runtime id with the local player's, and keeps a map of effect id ->
+          amplifier + remaining ticks.
+        - Add/Update store the effect, Remove erases it; effects with zero
+          duration are ignored. TickEvent decrements durations and drops
+          expired effects. The map is cleared if the local player or runtime id
+          changes.
+        - Shows one line per effect: name, Roman level and m:ss remaining
+          (infinity symbol for negative duration), or "No active effects".
+        - Same plate, plate colour/opacity, text colour, bold and sync-theme
+          settings as the other HUDs.
+    src/client/feature/module/ModuleManager.cpp
+        - Registers PotionCounter.
+
+Notes
+    - Bedrock has no MobEffectPacket class in this SDK, so the payload is read
+      with the runtime member order from LeviLamina's MobEffectPacket header
+      (runtime id, duration, event, effect id, amplifier, particles, ambient,
+      tick), with a wire-order fallback if the event byte is invalid.
+    - Effect names cover ids 1-36. No potion icon yet; the hybrid backdrop can
+      be reused once the text path is verified.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,386,816 bytes). Uncommitted pending in-game verification.
+=== Pass 37 - Effect Timer rename + per-effect icons (2026-11-28) ===
+User: the module only tracks active effects, not inventory potions, so rename
+it to Effect Timer and show each effect's icon + level + timer. Not committed
+until verified.
+
+Changed
+    src/client/feature/module/modules/hud/PotionCounter.*
+        - Renamed to EffectTimer.* / class EffectTimer, internal name
+          "effecttimer", display "Effect Timer".
+    src/client/feature/module/modules/hud/EffectTimer.*
+        - Each line can now start with the vanilla effect icon, loaded from
+          textures/ui/<effect>_effect (strength_effect, speed_effect, ...).
+        - Icons use the hybrid backdrop: Minecraft draws the plate and icons,
+          D2D draws the custom-font name/level/timer on top. Menu falls back to
+          the D2D plate + text without icons.
+        - New Show icon setting, default on, included in theme sync.
+        - Changing dimension (packet 0x3D) clears tracked effects and the
+          runtime id so stale timers do not follow the player.
+    src/client/feature/module/ModuleManager.cpp
+        - Registers EffectTimer.
+    Main Module Creation Plan.txt
+        - Read-only item 7 is now "Effect timer" instead of "Potion counter".
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,391,424 bytes). Uncommitted pending in-game verification.
+=== Pass 38 - Icon size, Visuals grouping, wheel scroll (2026-11-28) ===
+User: add a configurable effect-icon size, fix mouse-wheel scrolling in the menu,
+and group visual settings so module cards stay compact. Not committed until
+verified in game.
+
+Changed
+    src/client/feature/module/modules/hud/EffectTimer.*
+        - New "Icon size" slider under Visuals, 8-64 px, default 18 px.
+        - Icon column width and row height follow the chosen size in both the
+          normal render and the hybrid Minecraft-backdrop pass.
+    src/client/screen/screens/ClickGUI.*
+        - Visual settings now sit under a collapsible "Visuals" header in an
+          expanded module card; basic settings stay visible by default.
+        - Plate, plate colour/opacity, text colour, bold, Show icon, Icon size,
+          force-Minecraft-renderer and Sync theme are treated as visual.
+    src/client/feature/setting/Setting.h
+        - Added a visual flag so future settings can opt into the Visuals group.
+    src/client/feature/module/HUDModule.cpp
+        - Sync theme action is marked visual.
+    src/client/screen/Screen.cpp
+        - Fixed wheel scrolling: button 4 is the wheel, not middle mouse (3).
+          Screen no longer consumes wheel events before ClickGUI handles them.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,395,008 bytes). Uncommitted pending in-game verification.
