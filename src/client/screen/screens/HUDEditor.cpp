@@ -316,6 +316,29 @@ void HUDEditor::renderModules(SDK::MinecraftUIRenderContext* ctx, bool forceMine
                                                Latite::getRenderer().getScreenSize().height));
             }
         });
+
+        // In D2D mode the Minecraft pass also paints the opaque part of hybrid
+        // modules: their plate and real item icons. The D2D pass above draws
+        // their text over the top with the client font.
+        if (ctx && !Latite::get().useMinecraftRenderer()) {
+            Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
+                if (!mod->isHud() || !mod->isEnabled()) return;
+                auto* hud = static_cast<HUDModule*>(mod.get());
+                if (!hud->isActive() || !hud->hasMcBackdrop() || hud->forceMinecraftRenderer()) return;
+                if (hud->getRect().getWidth() <= 0.f || hud->getRect().getHeight() <= 0.f) return;
+
+                MCDrawUtil dc { ctx, Latite::get().getFont() };
+                dc.setImmediate(false);
+                glm::mat4 transform { 1.f };
+                transform = glm::translate(transform, glm::vec3(hud->getRect().left * dc.guiScale,
+                                                                hud->getRect().top * dc.guiScale, 0.f));
+                transform = glm::scale(transform, glm::vec3(hud->getScaleX(), hud->getScaleY(), 1.f));
+                dc.scn->matrix->matrixStack.push(transform);
+                hud->renderMcBackdrop(dc);
+                dc.flush();
+                dc.scn->matrix->matrixStack.pop();
+            });
+        }
     }
 }
 

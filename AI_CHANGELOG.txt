@@ -1092,3 +1092,44 @@ Changed
 
 Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
 (4,365,312 bytes). Left uncommitted pending in-game verification.
+=== Pass 34 - Hybrid item-icon backdrop (2026-11-28) ===
+User: wanted real item icons without losing the custom-font D2D look. Not
+committed until verified in-game.
+
+Added
+    src/client/feature/module/HUDModule.h
+        - hasMcBackdrop() / renderMcBackdrop(MCDrawUtil&): optional hook for HUD
+          modules whose plate and opaque content are drawn in the Minecraft
+          render pass while their text stays in the D2D pass.
+    src/client/screen/screens/HUDEditor.cpp
+        - In D2D mode, the Minecraft HUD pass now paints the backdrop of every
+          enabled hybrid module (translate/scale matching the normal MC module
+          path). Global Minecraft-renderer mode is untouched.
+    src/client/feature/module/modules/hud/TotemCounter.*
+    src/client/feature/module/modules/hud/ArrowCounter.*
+        - Draw the plate and real item icon via MCDrawUtil::drawItem (28px icon
+          reserved left of the text, 8px gap).
+        - D2D pass draws only the custom-font text over that backdrop, using the
+          previous frame's measured box.
+        - Menu fallback: when the Minecraft pass is not running (ClickGUI), the
+          module draws its own D2D plate and text without an icon.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,371,456 bytes). Uncommitted pending in-game verification.
+=== Pass 35 - Show icon toggle + arrow icon candidate fix (2026-11-28) ===
+User: totem icon works in-game, arrow icon does not; wanted a Show icon
+setting. Not committed until verified.
+
+Changed
+    src/client/feature/module/modules/hud/TotemCounter.*
+    src/client/feature/module/modules/hud/ArrowCounter.*
+        - New "Show icon" setting, default on. It gates the icon in the D2D
+          layout, the Minecraft backdrop and the full Minecraft render path.
+          With it off the module falls back to the plain D2D plate + text.
+        - Icon selection now ignores stacks with itemCount == 0. A consumed
+          stack can remain in a slot with its item pointer intact; picking it
+          made the item renderer draw nothing, which is the likely reason the
+          arrow icon was missing.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,372,480 bytes). Uncommitted pending in-game verification.

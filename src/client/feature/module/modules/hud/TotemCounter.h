@@ -7,6 +7,8 @@ public:
     TotemCounter();
 
     void render(DrawUtil& ctx, bool isDefault, bool inEditor) override;
+    bool hasMcBackdrop() override { return true; }
+    void renderMcBackdrop(MCDrawUtil& dc) override;
 
 private:
     ValueType plate = BoolValue(true);
@@ -14,4 +16,10 @@ private:
     ValueType plateOpacity = FloatValue(0.55f);
     ValueType textColor = ColorValue(1.f, 1.f, 1.f, 1.f);
     ValueType bold = BoolValue(false);
+    ValueType showIcon = BoolValue(true);
+
+    d2d::Rect backdropBox {};
+    Vec2 backdropIconPos {};
+    float backdropIconSize = 28.f;
+    bool mcBackdropDrawn = false;
 };

@@ -55,6 +55,12 @@ public:
     virtual void render(DrawUtil& ctx, bool isDefault, bool inEditor) = 0;
     virtual void preRender(bool mcRend, bool isDefault, bool inEditor) {};
 
+    // Hybrid modules: the Minecraft pass draws their plate and any real game
+    // textures (item icons, glint), then the D2D pass draws the text on top so
+    // the custom font is preserved. Return true to opt in.
+    virtual bool hasMcBackdrop() { return false; }
+    virtual void renderMcBackdrop(MCDrawUtil& dc) {}
+
     virtual void renderSelected(DrawUtil& dc);
     virtual void renderFrame(DrawUtil& dc);
     virtual void renderPost(DrawUtil& dc);
