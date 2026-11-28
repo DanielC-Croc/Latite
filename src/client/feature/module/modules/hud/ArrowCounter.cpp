@@ -54,6 +54,7 @@ ArrowCounter::ArrowCounter()
     addSetting("textColor", L"Text colour", L"Colour of the counter.", textColor);
     addSetting("bold", L"Bold text", L"Draw the counter in a heavier weight.", bold);
     addSetting("showIcon", L"Show icon", L"Draw the item icon next to the counter.", showIcon);
+    addSetting("onlyIcon", L"Only show icon", L"Show just the item icon, with no count text.", onlyIcon);
 
     addSyncThemeSetting();
 }
@@ -68,17 +69,20 @@ void ArrowCounter::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
         count = countArrows(player, &iconStack);
     }
 
-    const std::wstring text = hasPlayer ? L"Arrows: " + std::to_wstring(count) : L"Arrows: --";
+    const bool iconOnly = std::get<BoolValue>(onlyIcon);
+    const std::wstring text = iconOnly ? std::wstring()
+                                       : (hasPlayer ? L"Arrows: " + std::to_wstring(count) : L"Arrows: --");
     const auto font = std::get<BoolValue>(bold) ? Renderer::FontSelection::PrimaryBold
                                                 : Renderer::FontSelection::PrimaryRegular;
     const bool drawPlate = std::get<BoolValue>(plate);
     const float padX = drawPlate ? 7.f : 0.f;
     const float padY = drawPlate ? 3.f : 0.f;
-    const bool canIcon = hasPlayer && iconStack != nullptr && std::get<BoolValue>(showIcon);
+    const bool canIcon =
+        hasPlayer && iconStack != nullptr && (std::get<BoolValue>(showIcon) || iconOnly);
 
     if (ctx.isMinecraft()) {
         auto& dc = static_cast<MCDrawUtil&>(ctx);
-        const float textOffset = canIcon ? iconSize + iconGap : 0.f;
+        const float textOffset = canIcon ? (text.empty() ? iconSize : iconSize + iconGap) : 0.f;
         const Vec2 measured = dc.getTextSize(text, font, textSize, false);
         const float contentH = std::max(measured.y, canIcon ? iconSize : 0.f);
         d2d::Rect box { 0.f, 0.f, textOffset + measured.x + padX * 2.f, contentH + padY * 2.f };
@@ -107,7 +111,7 @@ void ArrowCounter::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
     }
 
     const bool withIcon = mcBackdropDrawn && canIcon;
-    const float textOffset = withIcon ? iconSize + iconGap : 0.f;
+    const float textOffset = withIcon ? (text.empty() ? iconSize : iconSize + iconGap) : 0.f;
     const Vec2 measured = ctx.getTextSize(text, font, textSize, false);
     const float contentH = std::max(measured.y, withIcon ? iconSize : 0.f);
     d2d::Rect box { 0.f, 0.f, textOffset + measured.x + padX * 2.f, contentH + padY * 2.f };
@@ -139,7 +143,9 @@ void ArrowCounter::renderMcBackdrop(MCDrawUtil& dc) {
         countArrows(player, &iconStack);
     }
     mcBackdropDrawn = false;
-    if (!std::get<BoolValue>(showIcon) || !iconStack || backdropBox.getWidth() <= 0.f) return;
+    if ((!std::get<BoolValue>(showIcon) && !std::get<BoolValue>(onlyIcon)) || !iconStack ||
+        backdropBox.getWidth() <= 0.f)
+        return;
 
     if (std::get<BoolValue>(plate)) {
         d2d::Color fill = std::get<ColorValue>(plateColor).getMainColor();

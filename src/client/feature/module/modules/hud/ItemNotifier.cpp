@@ -113,6 +113,7 @@ ItemNotifier::ItemNotifier()
     addSetting("bold", L"Bold text", L"Draw the names in a heavier weight.", bold);
     addSliderSetting("duration", L"Duration", L"How long each notification stays on screen.", duration,
                      FloatValue(1.f), FloatValue(8.f), FloatValue(0.5f));
+    addSetting("onlyIcon", L"Only show icon", L"Show just the item icon, with no name or amount text.", onlyIcon);
 
     Eventing::get().listen<UpdateEvent, &ItemNotifier::onUpdate>(this, 0, false);
     addSyncThemeSetting();
@@ -199,6 +200,7 @@ void ItemNotifier::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
     const auto font = std::get<BoolValue>(bold) ? Renderer::FontSelection::PrimaryBold
                                                 : Renderer::FontSelection::PrimaryRegular;
     const bool drawPlate = std::get<BoolValue>(plate);
+    const bool iconOnly = std::get<BoolValue>(onlyIcon);
 
     struct Row {
         std::wstring text;
@@ -229,12 +231,14 @@ void ItemNotifier::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
     std::vector<float> rowHeights;
     rowHeights.reserve(rows.size());
 
+    const bool showText = !iconOnly || preview;
+
     for (auto const& row : rows) {
         const bool hasIcon = row.stack != nullptr;
-        const Vec2 measured = ctx.getTextSize(row.text, font, textSize, false);
+        const Vec2 measured = showText ? ctx.getTextSize(row.text, font, textSize, false) : Vec2 {};
         const float rowHeight = std::max(hasIcon ? iconSize : 0.f, measured.y);
         rowHeights.push_back(rowHeight);
-        const float iconOffset = hasIcon ? iconSize + iconGap : 0.f;
+        const float iconOffset = hasIcon ? (showText ? iconSize + iconGap : iconSize) : 0.f;
         contentWidth = std::max(contentWidth, measured.x + iconOffset);
         contentHeight += rowHeight;
     }
@@ -264,10 +268,13 @@ void ItemNotifier::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
                             row.alpha);
             }
 
-            d2d::Color color = std::get<ColorValue>(textColor).getMainColor();
-            color.a *= row.alpha;
-            dc.drawText({ padX + textOffset, y, box.right - padX, y + rowHeights[i] }, row.text, color, font,
-                        textSize, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+            if (showText) {
+                d2d::Color color = std::get<ColorValue>(textColor).getMainColor();
+                color.a *= row.alpha;
+                dc.drawText({ padX + textOffset, y, box.right - padX, y + rowHeights[i] }, row.text, color,
+                            font, textSize, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                            false);
+            }
 
             y += rowHeights[i] + rowGap;
         }
@@ -294,10 +301,12 @@ void ItemNotifier::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
             backdropIcons.push_back({ row.key, { padX, y + (rowHeights[i] - iconSize) / 2.f }, iconSize, row.alpha });
         }
 
-        d2d::Color color = std::get<ColorValue>(textColor).getMainColor();
-        color.a *= row.alpha;
-        ctx.drawText({ padX + textOffset, y, box.right - padX, y + rowHeights[i] }, row.text, color, font, textSize,
-                     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+        if (showText) {
+            d2d::Color color = std::get<ColorValue>(textColor).getMainColor();
+            color.a *= row.alpha;
+            ctx.drawText({ padX + textOffset, y, box.right - padX, y + rowHeights[i] }, row.text, color, font,
+                         textSize, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+        }
 
         y += rowHeights[i] + rowGap;
     }

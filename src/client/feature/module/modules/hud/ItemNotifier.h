@@ -43,6 +43,7 @@ private:
     ValueType textColor = ColorValue(1.f, 1.f, 1.f, 1.f);
     ValueType bold = BoolValue(true);
     ValueType duration = FloatValue(3.f);
+    ValueType onlyIcon = BoolValue(false);
 
     std::map<std::string, int> counts;
     bool initialized = false;

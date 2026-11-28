@@ -17,6 +17,7 @@ private:
     ValueType textColor = ColorValue(1.f, 1.f, 1.f, 1.f);
     ValueType bold = BoolValue(false);
     ValueType showIcon = BoolValue(true);
+    ValueType onlyIcon = BoolValue(false);
 
     d2d::Rect backdropBox {};
     Vec2 backdropIconPos {};

@@ -1739,3 +1739,9 @@ kept, but it is never listed in the ClickGUI and cannot react to input. Main Mod
 marks it VAULTED and records the revive steps.
 Build: out/build/run-build.bat exit 0, Latite.dll 4,512,768 bytes at 00:59:37. Committed together with
 Combo Display, Reach Display, Item Notifier and the documentation.
+
+=== Pass 70 - Icon-only HUD options (2026-11-28) ===
+Added "Only show icon" to Arrow Counter, Totem Counter and Item Notifier. When enabled the item icon is
+drawn without any count/name/amount text, and the counters imply the icon even if Show icon is off. The
+notifier keeps a text placeholder only in the HUD editor preview so the element can still be placed.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,514,816 bytes at 14:29:08.
