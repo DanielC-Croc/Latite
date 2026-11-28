@@ -1307,3 +1307,340 @@ Changed
 
 Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
 (4,430,336 bytes). Uncommitted pending in-game verification.
+=== Pass 44 - Item Tooltip (2026-11-28) ===
+User: Java-style item tooltips that show durability and tags. Not committed until
+verified in game.
+
+Changed
+    src/client/feature/module/modules/game/ItemTooltip.*
+        - New Item Tooltip module (Game category) with Show durability and Show
+          tags toggles.
+        - Extends the game's native hover_text tooltip with a small attached
+          panel; the native tooltip and its styling stay intact.
+        - Uses the HoverTextRenderer cursor/box fields to place the panel under
+          the real tooltip instead of assuming the control rect is the tooltip.
+        - Renders durability (remaining / maximum, colour-coded) and NBT tags.
+          Large compound tags are shortened so they cannot push the panel off
+          screen.
+    src/client/memory/hook/hooks/GeneralHooks.*
+        - Hooks ItemRenderer::renderGuiItemNew with the native argument order
+          and records each GUI item icon so the item under the cursor can be
+          identified for any container type.
+        - ItemStackBase::getHoverName is only used to remember the hovered
+          stack/name; it no longer mutates the game's hover string.
+    src/client/feature/module/ModuleManager.cpp
+        - Registers ItemTooltip.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,448,768 bytes). Uncommitted pending in-game verification.
+Not verified: whether the native hover renderer fields, item-icon recording and
+panel placement match the running 1.26.65 client.
+=== Pass 45 - Shulker Preview (2026-11-28) ===
+User: preview the contents of the shulker box under the cursor. Not committed
+until verified in game.
+
+Changed
+    src/client/feature/module/modules/game/ShulkerPreview.*
+        - New Shulker Preview module (Game category) with a Show stack counts
+          toggle.
+        - Finds the hovered item from the GUI item-render hook, with a container
+          selected-slot fallback; reads the shulker's Items NBT (Slot, Name,
+          Count, Damage) without touching the failed Item Tooltip module.
+        - Draws a 9x3 grid beside the cursor using a temporary ItemStack per
+          content slot through the game GUI renderer, so item icons, glint and
+          variants match the inventory. Counts are drawn in the slot corners.
+        - Empty shulkers show the grid with an Empty label.
+    src/client/memory/hook/hooks/GeneralHooks.cpp
+        - Forwards the existing renderGuiItemNew observations to ShulkerPreview
+          as well as ItemTooltip; preview icons suppress re-recording.
+    src/client/feature/module/ModuleManager.cpp
+        - Registers ShulkerPreview.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,467,712 bytes). Uncommitted pending in-game verification.
+Not verified: the 1.26.65 native selected-slot layout, ItemStack reinit vtable
+slot, hover-icon coordinates, and in-game panel placement.
+=== Pass 46 - Tooltip and Shulker via Latite's own APIs (2026-11-28) ===
+User: the tooltip still does not work; asked whether it uses Latite's native API
+or a workaround. It was a workaround. Rebuilt on the client's own APIs.
+
+Changed
+    src/client/feature/module/modules/game/ItemTooltip.*
+        - Now listens to RenderOverlayEvent and draws with Latite's D2DUtil
+          (fillRoundedRectangle/drawRoundedRectangle/drawText/getTextRect) at
+          the client cursorPos, exactly like Screen::setTooltip and the other
+          client overlays. The raw hover_text renderer scan, MCDrawUtil and the
+          GUI-unit/scale conversion are gone.
+        - Hovered item comes from a container's selected slot first, then the
+          GUI icon nearest the cursor, then getHoverName as a last resort.
+        - Durability and NBT tag lines, colour-coded; native tooltip untouched.
+    src/client/feature/module/modules/game/ShulkerPreview.cpp
+        - Selected-slot lookup is tried first; the 9x3 preview panel is placed in
+          GUI units with the corrected clamping (previous panel origin was
+          uninitialised in the current edit) and keeps the item-icon grid.
+        - Fixed a stray line break that broke the source.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,466,688 bytes). Uncommitted pending in-game verification.
+Not verified: any in-game behaviour, including whether the container selected
+slot virtual and the shulker Items NBT parse match the running 1.26.65 client.
+=== Pass 47 - Shulker Preview symptom diagnosis (2026-11-28) ===
+User: the panel only appears right after a hotbar swap, sits ~100px above the
+cursor (still following it), and always shows "Empty".
+
+Cause
+    - The panel was driven by ItemRenderer::renderGuiItemNew observations. That
+      hook is a mojhook detour whose x/y are in the renderer's own units, mixed
+      with the raw physical cursor, which is the vertical offset.
+    - Because no icon matched the cursor, it fell through to the container
+      selected slot (vtable 59, unverified layout). That ran only right after a
+      slot swap, matching the reported trigger.
+    - "Empty" means the selected slot never resolved to the shulker and the
+      NBT Items list parsed to nothing.
+    - The 48px synthetic ItemStack grid was also never valid.
+
+Changed
+    src/client/feature/module/modules/game/ShulkerPreview.*
+        - Removed the renderGuiItemNew observation, the temp ItemStack/vtable
+          reinit path and the whole vtable-based fallback stack. Shulker now
+          reads the hovered slot from the container selected slot and falls
+          back to PlayerInventory::selectedSlot (the hotbar key).
+        - Never hands a synthetic stack to the game's item renderer; slots draw
+          the item name and count as text.
+        - Panel is placed from the real cursor in GUI units.
+    src/client/memory/hook/hooks/GeneralHooks.cpp
+        - Dropped the ShulkerPreview include and renderGuiItemNew forwarding.
+    src/client/feature/module/modules/game/ItemTooltip.cpp
+        - Null guards on the screen controller before calling the slot virtual.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,464,640 bytes). Uncommitted pending in-game verification.
+Not verified: in-game behaviour of the selected-slot lookup or the NBT parse.
+=== Pass 48 - Shulker Preview hover + overlay rewrite (2026-11-28) ===
+User: panel showed all the time, only with a shulker in hotbar slot 0, always
+Empty, offset from the cursor, and appeared on chat/pause/mod-menu screens.
+
+Cause
+    - Pass 47 fell back to PlayerInventory::selectedSlot, which is the hotbar
+      key selection and reads 0 for 1.26.65, so everything hinged on slot 0.
+    - The panel was drawn through MCDrawUtil (GUI units) while the cursor is
+      raw physical pixels, hence the offset; the flip at the screen edge was
+      the sudden offset change.
+    - It drew whenever a screen was open rather than on hover.
+
+Changed
+    src/client/feature/module/modules/game/ShulkerPreview.*
+        - Draws on RenderOverlayEvent with D2DUtil at ClientInstance::cursorPos,
+          the same path Screen::setTooltip and the ClickGUI use, so positions
+          are physical pixels with no scaling conversion.
+        - Shows only while ItemStackBase::getHoverName has been called for a
+          shulker within 700 ms; that hook is the game's own "item under the
+          cursor" signal. No container-slot or hotbar fallback remains, so no
+          panel on chat, pause or Latite screens.
+        - Items parse looks for Items/items anywhere in the NBT text, so both
+          top-level and BlockEntityTag-style layouts work.
+        - Item slots draw short name labels + counts (no synthetic ItemStacks).
+        - Empty panel reports its reason (no tag / no Items / 0 items) so the
+          remaining NBT issue can be identified from a screenshot.
+    src/client/memory/hook/hooks/GeneralHooks.cpp
+        - getHoverName forwards to ShulkerPreview::rememberHover.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,460,032 bytes). Uncommitted pending in-game verification.
+Not verified: whether getHoverName fires per frame for the hovered item, and
+whether 1.26.65 keeps shulker contents in the item NBT text at all.
+=== Pass 49 - Shulker Preview icon hit-test (2026-11-28) ===
+Follow-up to Pass 48: added a precise secondary hover source in case
+getHoverName is not called per frame.
+
+Changed
+    src/client/feature/module/modules/game/ShulkerPreview.cpp / .h
+        - Records GUI item icons from renderGuiItemNew again, but only for a
+          cursor-inside-the-icon hit test. The icon box is 18x18 GUI units with
+          2 units of padding, and the cursor is converted to GUI units. Testing
+          the raw pixel cursor as well was removed because it could hit the
+          wrong icon in the top-left area.
+        - The panel is still positioned only from ClientInstance::cursorPos in
+          physical pixels via D2DUtil, so the icon coordinates never affect
+          placement.
+    src/client/memory/hook/hooks/GeneralHooks.cpp
+        - renderGuiItemNew forwards observations to ShulkerPreview again.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,461,568 bytes). Uncommitted pending in-game verification.
+Not verified: in-game hover, panel position, or the empty-reason diagnostics.
+=== Pass 50 - Shulker Preview reads the game's hovered slot (2026-11-28) ===
+User: offset fixed, but the panel now only appears while swapping slots with
+number keys.
+
+Cause
+    - getHoverName only runs when the hover text content changes (a swap), so
+      the 700 ms recency window expired and the panel vanished.
+    - The renderGuiItemNew icon hit test does not see the inventory's icons.
+
+Changed
+    src/client/feature/module/modules/game/ShulkerPreview.*
+        - Hover now comes from ContainerScreenController::mHoveredSlotData, the
+          SlotData record the game itself uses for item hover text. It is read
+          every frame from the live ScreenController, so it follows the pointer
+          without callbacks, timers or icon coordinates.
+        - The record is located once per controller by its layout landmark:
+          mSelectedSlotData, mLastSelectedSlotData, mHoveredSlotData (three
+          0x28-byte SlotData records), the hover suppress bools/ints,
+          mLastHoverTime (steady_clock), mStartDraggingSlotData and
+          mPointerHasMoved. No fixed controller offset is hardcoded.
+        - SlotData is std::string collection + int index. hotbar maps to 0-8;
+          inventory maps to 9-35 (and accepts 0-26).
+        - Removed the getHoverName recorder, the renderGuiItemNew recorder and
+          the hover_text text scan.
+        - Panel still uses D2DUtil at the physical cursor, with name labels and
+          counts, and an Empty (reason) line.
+    src/client/memory/hook/hooks/GeneralHooks.cpp
+        - Dropped the ShulkerPreview include and both forwarding calls.
+
+Build status: `out/build/run-build.bat` completed (exit 0); Latite.dll relinked
+(4,462,080 bytes). Uncommitted pending in-game verification.
+Not verified: the mHoveredSlotData landmark on 1.26.65, the collection names,
+and whether the NBT Items list parses.
+=== Pass 51 - Shulker Preview and Item Tooltip vaulted (2026-11-28) ===
+User: neither module works; vault both for now. Keep their API/classes, make
+sure they never appear visually, and record them in the module plan.
+
+Changed
+    src/client/feature/module/modules/game/ShulkerPreview.h / .cpp
+    src/client/feature/module/modules/game/ItemTooltip.h / .cpp
+        - Added `static constexpr bool vaulted = true;` and an early return at
+          every entry point (render layer, overlay, and the two hook callbacks
+          for the tooltip). Nothing draws; nothing changes game state.
+        - Classes, settings, registration in ModuleManager and saved config are
+          untouched, so both can be revived by removing the vaulted returns.
+    Main Module Creation Plan.txt
+        - Entries 3 and 4 marked [VAULTED], with a new VAULTED MODULES section
+          listing files, current state and the concrete revive step for each.
+        - Status line added: all eight read-only modules exist; six work.
+
+Build status
+    `out/build/run-build.bat` could not link because Minecraft is running with
+    Latite.dll injected (LNK1104: cannot open file 'Latite.dll').
+    Verified instead in a separate Ninja build directory:
+    cmake -S . -B out/build-verify -G Ninja -DCMAKE_BUILD_TYPE=Release
+    -> link succeeded, out/build-verify/Latite.dll (4,439,552 bytes).
+    The normal output will relink on the next build after the game is closed.
+
+Uncommitted.
+
+=== Pass 51a - Relink (2026-11-28) ===
+Game closed; `out/build/run-build.bat` rerun successfully (link step [3/4], exit 0).
+out/build/x64-release/Latite.dll relinked: 4,439,552 bytes, 2026-11-27 22:48.
+No source changes in this pass.
+
+=== Pass 52 - Zoom module (2026-11-28) ===
+Added the first write-path module: Zoom (GAME category, default key C, hold to toggle).
+Files: src/client/feature/module/modules/game/Zoom.h / .cpp; registered in ModuleManager.cpp.
+Settings: Sensitivity and Strength are basic; an Advanced config toggle gates Speed and Smoothness.
+Behavior: SensitivityEvent scales the mouse delta while zoomed. The FOV is scaled on
+CameraComponent::fov through UpdatePlayerCameraEvent, which now carries the CameraComponent
+(GeneralHooks passes the camera it already receives). The base FOV is re-read whenever the
+game rewrites it, so repeated frames do not compound the zoom.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,446,720 bytes at 22:56.
+Not yet verified in game. Uncommitted.
+
+=== Pass 53 - Zoom fixes and per-module advanced config (2026-11-28) ===
+Zoom no longer uses the camera component. It now follows upstream Latite: on RenderLevelEvent it
+multiplies LevelRendererPlayer::getFovX()/getFovY(), which are camera projection scales rather
+than degrees. The base value is re-read whenever the game writes a new one, and the original is
+restored when the zoom ends, so the multiplier cannot compound.
+Enabling Zoom now only arms it. Zooming happens while its keybind is held; Zoom handles its own
+key through a new Module::handlesOwnKeybind() virtual, which ModuleManager skips. onDisable
+clears the held state.
+FPSCounter now has its own "Advanced config" toggle gating Update speed, matching Zoom.
+Removed the client-wide Advanced Configs setting (Latite::advancedConfigs, its isAdvancedConfigs
+getter and UI entry) and the Latite::getSettings() fallback in Setting::shouldRender.
+Reverted the UpdatePlayerCameraEvent camera pointer and the GeneralHooks change from Pass 52.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,447,232 bytes at 23:03.
+Not verified in game. Uncommitted.
+
+=== Pass 54 - Zoom scroll-wheel adjust (2026-11-28) ===
+While the zoom key is held, the mouse wheel now changes the zoom for that zoom session:
+scrolling up zooms in, scrolling down zooms out, clamped to 1x..20x effective strength.
+The ClickEvent is cancelled while zooming, which removes it from the game's mouse input
+queue, so the hotbar never scrolls. Scrolling while armed but not zooming is untouched.
+The adjustment resets when the zoom ends and on disable.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,447,744 bytes at 23:08.
+Not verified in game. Uncommitted.
+
+=== Pass 55 - Toggle Sneak and Toggle Sprint (2026-11-28) ===
+Two new GAME modules, both registered in ModuleManager. Neither has its own keybind setting:
+they read the game's resolved move input on AfterMoveEvent, so the player's real crouch/sprint
+bindings (CapsLock included) are honoured.
+ToggleSneak: a rising edge on rawInputState.sneakDown flips the toggle; while toggled it forces
+rawInputState.sneakDown, so the player stays crouched. Skips while the cursor is out of the game
+or a client screen is open, and clears the toggle on disable.
+ToggleSprint: same pattern on rawInputState.sprintDown.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,450,816 bytes at 23:13.
+Not verified in game. Uncommitted.
+
+=== Pass 56 - Rename Toggle Sprint to Auto Sprint (2026-11-28) ===
+Display name changed to "Auto Sprint" and the description now says "Press your sprint key to sprint
+automatically until you press it again." Internal name stays "togglesprint" so saved config and
+enabled state keep working.
+Build: out/build/run-build.bat exit 0.
+Uncommitted.
+
+=== Pass 57 - Fullbright, Client Time & Weather, Low Health Indicator (2026-11-28) ===
+Added the three easiest modules from the new shortlist and recorded the whole list, ordered,
+in Main Module Creation Plan.txt.
+Fullbright (GAME): sets the gamma value from GammaEvent to 10.
+ClientTimeWeather (HUD): local clock (12/24h setting) plus Clear/Rain/Thunder read from
+Dimension::weather; plate, colour, bold and weather-toggle settings.
+LowHealthIndicator (HUD): health text with a threshold slider, hidden at or above it; shows a
+placeholder while in the HUD editor so it can still be positioned.
+Build: out/build/run-build.bat exit 0.
+Not verified in game. Uncommitted.
+
+=== Pass 58 - Low Health vignette and Client Time & Weather force mode (2026-11-28) ===
+LowHealthIndicator is no longer a HUD text object. It is now a GAME module that draws a cached
+radial-gradient vignette over the whole screen on RenderOverlayEvent, with opacity ramping from 0
+at the threshold to 0.75 at zero health. Settings: vignette colour and threshold. File moved from
+modules/hud to modules/game. Skipped while the cursor is not grabbed.
+ClientTimeWeather: added "Show time" as a master display switch (off hides the HUD entirely),
+plus "Force client time & weather" which reveals a forced-hour slider (0-23) and a
+Clear/Rain/Thunder picker. While forcing, those values replace the real clock and weather.
+Build: out/build/run-build.bat exit 0.
+Not verified in game. Uncommitted.
+
+=== Pass 59 - Client Time & Weather config redesign (2026-11-28) ===
+Settings are now the requested two groups:
+  Show HUD  -> Show time, Show weather (and the real display).
+  Force Client -> Time (0-23 slider), Weather (Clear/Rain/Thunder dropdown).
+Force mode renders its forced pair even when Show HUD or either part toggle is off, so it can no
+longer be hidden; previously Force was nested under the old Show time master and the render
+returned before reaching it, which is why forcing did nothing.
+When nothing is being shown the module collapses its rect to zero instead of drawing.
+Weather values are checked with isfinite before use.
+Compile verification: separate Ninja tree out/build-verify exit 0, Latite.dll 4,472,320 bytes.
+The normal output could not relink: LNK1104 because Minecraft holds Latite.dll.
+Not verified in game. Uncommitted.
+
+=== Pass 59a - Weather read hardening (2026-11-28) ===
+currentWeather now checks the dimension pointer, the weather pointer (IsBadReadPtr) and that the
+rain/thunder floats are finite before using them, so a bad read cannot silently abort the HUD draw.
+Compile verification in out/build-verify: exit 0, Latite.dll 4,472,320 bytes; tree removed after.
+The normal output still cannot relink while Minecraft holds Latite.dll.
+Not verified in game. Uncommitted.
+
+=== Pass 59b - Relink (2026-11-28) ===
+Minecraft.Windows fully closed; out/build/run-build.bat linked successfully (exit 0).
+out/build/x64-release/Latite.dll: 4,472,320 bytes at 00:01:47, matching the verified build.
+No source changes in this pass.
+
+=== Pass 60 - Vault Client Time & Weather; hide vaulted modules from the GUI (2026-11-28) ===
+ClientTimeWeather is vaulted: static constexpr vaulted, visible = false, isActive() returns false,
+and render() returns before doing anything. Its class, settings (Show HUD / Force Client groups)
+and saved config stay registered. Main Module Creation Plan.txt marks it [VAULTED] with revive steps.
+ShulkerPreview and ItemTooltip already returned early from every render path, but they were still
+listed in the ClickGUI. Both now set visible = false, so they no longer appear in the module list
+at all (isVisible() is also what scripts read as "visible").
+Compile verification: out/build-verify exit 0, Latite.dll 4,467,712 bytes; tree removed after.
+The normal output is still locked by Minecraft (PID 3172), so it needs a relink after the game closes.
+Not verified in game. Uncommitted.

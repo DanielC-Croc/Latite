@@ -12,6 +12,14 @@
 #include "modules/hud/Keystrokes.h"
 #include "modules/hud/ArmorHUD.h"
 #include "modules/hud/InventoryHUD.h"
+#include "modules/game/ItemTooltip.h"
+#include "modules/game/ShulkerPreview.h"
+#include "modules/game/Zoom.h"
+#include "modules/game/ToggleSneak.h"
+#include "modules/game/ToggleSprint.h"
+#include "modules/game/Fullbright.h"
+#include "modules/hud/ClientTimeWeather.h"
+#include "modules/game/LowHealthIndicator.h"
 #include "modules/hud/FPSCounter.h"
 
 // Built-in modules. Register new ones here: everything else (ClickGUI listing,
@@ -29,6 +37,14 @@ ModuleManager::ModuleManager() {
     this->items.push_back(std::make_shared<Keystrokes>());
     this->items.push_back(std::make_shared<ArmorHUD>());
     this->items.push_back(std::make_shared<InventoryHUD>());
+    this->items.push_back(std::make_shared<ItemTooltip>());
+    this->items.push_back(std::make_shared<ShulkerPreview>());
+    this->items.push_back(std::make_shared<Zoom>());
+    this->items.push_back(std::make_shared<ToggleSneak>());
+    this->items.push_back(std::make_shared<ToggleSprint>());
+    this->items.push_back(std::make_shared<Fullbright>());
+    this->items.push_back(std::make_shared<ClientTimeWeather>());
+    this->items.push_back(std::make_shared<LowHealthIndicator>());
 
     for (auto& mod : items) {
         mod->onInit();
@@ -52,6 +68,7 @@ void ModuleManager::onKey(Event& evGeneric) {
     auto& ev = reinterpret_cast<KeyUpdateEvent&>(evGeneric);
     for (auto& mod : items) {
         if (ev.inUI()) return;
+        if (mod->handlesOwnKeybind()) continue;
         if (mod->getKeybind() == ev.getKey()) {
             if (mod->shouldHoldToToggle()) {
                 if (!mod->isEnabled() && ev.isDown()) {

@@ -99,6 +99,9 @@ public:
     virtual void afterLoadConfig() {}
     virtual void loadConfig(SettingGroup& resolvedGroup);
     virtual bool shouldHoldToToggle() { return false; }
+    // Modules that react to their own key (e.g. hold-to-zoom) opt out of the
+    // generic keybind handling in ModuleManager.
+    virtual bool handlesOwnKeybind() { return false; }
     bool shouldListen() override { return this->isEnabled(); };
     bool shouldListenToEvent(uint32_t eventHash) override;
 

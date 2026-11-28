@@ -4,6 +4,10 @@
 #include <mc/common/world/Weather.h>
 #include <mc/common/client/renderer/game/CameraComponent.h>
 
+namespace SDK {
+    class ItemStackBase;
+}
+
 class GenericHooks : public HookGroup {
     static void __fastcall MultiPlayerLevel__subTick(SDK::Level* level);
     static void* __fastcall ChatScreenController_sendChatMessage(void* controller, std::string& message);
@@ -27,8 +31,9 @@ class GenericHooks : public HookGroup {
     static void LevelRendererPlayer_renderOutlineSelection(SDK::LevelRendererPlayer* obj, SDK::ScreenContext* scn,
                                                            void* block, void* region, BlockPos pos);
     static void* hkRenderGuiItemNew(void* obj, SDK::BaseActorRenderContext* baseActorRenderContext,
-                                    SDK::ItemStack* itemStack, int mode, float x, float y, float opacity, float scale,
-                                    float a9, bool ench, int unk);
+                                    SDK::ItemStack* itemStack, int mode, float x, float y, bool ench, float opacity,
+                                    float a9, float scale, int unk);
+    static std::string* __fastcall hkGetHoverName(SDK::ItemStackBase* obj, std::string* out);
     static float hkGetTimeOfDay(SDK::Dimension* obj, int time, float a);
     static void hkDimensionTick(SDK::Dimension* obj);
     static Color* hkGetFogColor(SDK::Dimension* obj, Color* out, SDK::Actor* ent, float f);

@@ -132,10 +132,6 @@ public:
 
     [[nodiscard]] bool useMinecraftRenderer() { return std::get<BoolValue>(minecraftRenderer); }
 
-    // Reveals the extra, rarely used settings modules register under an
-    // "advancedConfigs" condition.
-    [[nodiscard]] bool isAdvancedConfigs() { return std::get<BoolValue>(advancedConfigs); }
-
     // Keeps enabled HUD modules on screen while the menu is open, so settings
     // and colours can be tuned with live feedback.
     [[nodiscard]] bool shouldSeeHudsInMenu() { return std::get<BoolValue>(seeHudsInMenu); }
@@ -209,7 +205,6 @@ private:
     ValueType hudBlurIntensity = FloatValue(10.f);
     // TODO: add disabled settings, for people who already only support dx11, gray it out
     ValueType useDX11 = BoolValue(false);
-    ValueType advancedConfigs = BoolValue(false);
     ValueType seeHudsInMenu = BoolValue(true);
     ValueType hudResizeStep = FloatValue(10.f);
     ValueType forceDisableVSync = BoolValue(false);

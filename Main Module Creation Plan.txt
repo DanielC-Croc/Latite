@@ -15,6 +15,8 @@ WORK ORDER
    input state or FOV. Zoom is the gentler one - hold a key, lerp FOV, release to
    restore. A module that needs onEnable/onDisable and a held keybind covers the
    other half of the module API and unlocks everything interactive later.
+   [STARTED] Zoom is built: hold C, sensitivity + strength as basic settings, speed
+   and smoothness behind Advanced. Needs an in-game check before committing.
 
 2. Finish the read-only HUD suite (see the list below).
    These are cheap now that the HUD scaffolding exists: copy the plate/colour/
@@ -48,11 +50,76 @@ are all done.
 
   1. Armor HUD          - equipped armor pieces with durability.
   2. Inventory HUD      - the player's inventory grid.
-  3. Shulker previewer  - hover a shulker box and see its contents.
-  4. Item tooltip       - hover an item to show durability and tags, Java-style.
+  3. Shulker previewer  - hover a shulker box and see its contents.  [VAULTED]
+  4. Item tooltip       - hover an item to show durability and tags, Java-style.  [VAULTED]
   5. Arrow counter      - arrows available, and which kind.
   6. Totem counter      - totems of undying held/in inventory.
   7. Effect timer       - active potion effects and remaining time.
   8. Keystrokes         - WASD, jump, sneak and mouse buttons.
 
 Work through them easiest to hardest, one at a time, building after each.
+
+STATUS: all eight exist. Six are working (armor HUD, inventory HUD, arrow
+counter, totem counter, effect timer, keystrokes). Shulker previewer and item
+tooltip are implemented but vaulted; see below.
+
+
+VAULTED MODULES
+---------------
+Vaulted means the source stays in the build and the module stays registered, so
+its class, settings and saved config still exist, but every entry point returns
+immediately: it never draws and never changes anything. Vaulted modules also
+set visible = false, so they are not listed in the ClickGUI at all. Remove
+the `vaulted` early returns (and the visible flag) to revive one.
+
+  3. Shulker previewer
+     Files: src/client/feature/module/modules/game/ShulkerPreview.h / .cpp
+     State: reads ContainerScreenController::mHoveredSlotData, but the
+     landmark/collection mapping never worked reliably in game (panel never
+     appeared on hover). Slots also draw text labels, not item icons.
+     Revive by: verifying the mHoveredSlotData layout and the collection-to-
+     inventory index mapping on 1.26.65, then removing the vaulted returns.
+
+  4. Item tooltip (Java-style)
+     Files: src/client/feature/module/modules/game/ItemTooltip.h / .cpp
+     State: D2D overlay and hover detection never produced a visible panel in
+     game. The class keeps a working durability/NBT line builder.
+     Revive by: hooking ContainerScreenController / CraftingScreenController
+     _onContainerSlotHovered (+ unhover/leave) like LaminaPeek and BeetrootSkin
+     do, then draw the lines with D2DUtil at the cursor.
+
+
+
+NEW MODULES (NEXT UP)
+---------------------
+The requested shortlist, ordered easiest to hardest. Build one at a time and
+test it in game before moving down the list.
+
+  1. Fullbright            [BUILT] Overrides gamma through the existing GammaEvent.
+  2. Client time/weather   [VAULTED] Local clock + weather with Show HUD and
+                           Force Client groups. Never displayed reliably; see
+                           the vaulted section below.
+  3. Low health indicator  [BUILT] Full-screen vignette that intensifies below
+                           the threshold; colour and threshold configurable.
+  4. Combo display         Hit counter with a timeout that resets it.
+  5. Reach display         Distance to the last entity hit.
+  6. Custom crosshair      Needs a way to hide the vanilla crosshair first.
+  7. Freelook              Camera turns independently of the player.
+  8. Custom block outline  Colour/shape of the selection outline;
+                           LevelRendererPlayer::renderOutlineSelection exists.
+  9. Chunk borders         Lines on chunk edges in the world renderer.
+ 10. Movable vanilla HUD   Chat popups and the like; needs GUI layout offsets.
+ 11. In-game pack changer  Hardest (package import/validation), saved for last.
+
+BUILT means it compiles and links; it still needs an in-game check before it is
+counted as done.
+
+
+  5. Client time & weather
+     Files: src/client/feature/module/modules/hud/ClientTimeWeather.h / .cpp
+     State: the HUD never displayed reliably in game and Force Client did not
+     take effect. The class, its settings (Show HUD and Force Client groups) and
+     the saved config are all intact.
+     Revive by: verifying the HUD render path and the weather source
+     (player->dimension->weather) on 1.26.65, then remove the vaulted flag, the
+     isActive() override and the visible = false line.

@@ -17,6 +17,7 @@ private:
     ValueType plateOpacity = FloatValue(0.55f);
     ValueType textColor = ColorValue(1.f, 1.f, 1.f, 1.f);
     ValueType bold = BoolValue(false);
+    ValueType advanced = BoolValue(false);
     ValueType updateSpeed = FloatValue(1.f);
 
     int displayedFps = 0;

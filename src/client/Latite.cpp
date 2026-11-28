@@ -670,13 +670,6 @@ void Latite::initSettings() {
     }
 
     {
-        auto set = std::make_shared<Setting>("advancedConfigs", L"Advanced Configs",
-                                             L"Show the extra, rarely used settings modules offer.");
-        set->value = &this->advancedConfigs;
-        this->getSettings().addSetting(set);
-    }
-
-    {
         auto set = std::make_shared<Setting>("seeHudsInMenu", L"See Huds in Menu",
                                              L"Keep enabled HUD modules visible while the menu is open.");
         set->value = &this->seeHudsInMenu;

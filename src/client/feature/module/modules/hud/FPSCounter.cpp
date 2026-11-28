@@ -18,8 +18,8 @@ FPSCounter::FPSCounter()
     addSetting("textColor", L"Text colour", L"Colour of the counter.", textColor);
     addSetting("bold", L"Bold text", L"Draw the counter in a heavier weight.", bold);
 
-    // Advanced: only listed when Config -> Advanced Configs is on.
-    Setting::Condition advancedCondition("advancedConfigs");
+    addSetting("advanced", L"Advanced config", L"Reveal the update speed slider.", advanced);
+    Setting::Condition advancedCondition("advanced");
     addSliderSetting("updateSpeed", L"Update speed", L"How often the counter refreshes, in seconds.", updateSpeed,
                      FloatValue(0.1f), FloatValue(5.f), FloatValue(0.1f), advancedCondition);
 

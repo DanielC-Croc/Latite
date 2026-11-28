@@ -12,6 +12,9 @@
 #include "mc/common/entity/component/MoveInputComponent.h"
 #include "mc/common/client/game/GameCore.h"
 #include "mc/common/client/game/MouseDevice.h"
+#include "mc/common/client/game/ClientInstance.h"
+#include "mc/common/world/ItemStackBase.h"
+#include "client/feature/module/modules/game/ItemTooltip.h"
 
 namespace {
     std::shared_ptr<Hook> MultiPlayerLevel__subTickHook;
@@ -31,6 +34,7 @@ namespace {
     std::shared_ptr<Hook> RenderEntityHook;
     std::shared_ptr<Hook> OutlineSelectionHook;
     std::shared_ptr<Hook> RenderGuiItemNewHook;
+    std::shared_ptr<Hook> GetHoverNameHook;
     std::shared_ptr<Hook> GetTimeOfDayHook;
     std::shared_ptr<Hook> DimensionHook;
     std::shared_ptr<Hook> FogColorHook;
@@ -348,8 +352,12 @@ void GenericHooks::LevelRendererPlayer_renderOutlineSelection(SDK::LevelRenderer
 }
 
 void* GenericHooks::hkRenderGuiItemNew(void* obj, SDK::BaseActorRenderContext* baseActorRenderContext,
-                                       SDK::ItemStack* itemStack, int mode, float x, float y, float opacity,
-                                       float scale, float a9, bool ench, int unk) {
+                                       SDK::ItemStack* itemStack, int mode, float x, float y, bool ench, float opacity,
+                                       float a9, float scale, int unk) {
+    if (ItemTooltip::instance && ItemTooltip::instance->isEnabled()) {
+        ItemTooltip::instance->recordRenderedItem(itemStack, x, y, scale);
+    }
+
     auto retAddy = (void*)(Signatures::ItemRenderer_renderGuiItemNew.scan_result + 5); // JMP + jump location
     if (_ReturnAddress() == retAddy) {
         RenderGuiItemEvent ev { itemStack };
@@ -359,7 +367,20 @@ void* GenericHooks::hkRenderGuiItemNew(void* obj, SDK::BaseActorRenderContext* b
         }
     }
     return RenderGuiItemNewHook->oFunc<decltype(&hkRenderGuiItemNew)>()(obj, baseActorRenderContext, itemStack, mode, x,
-                                                                        y, opacity, scale, a9, ench, unk);
+                                                                        y, ench, opacity, a9, scale, unk);
+}
+
+std::string* __fastcall GenericHooks::hkGetHoverName(SDK::ItemStackBase* obj, std::string* out) {
+    auto result = GetHoverNameHook->oFunc<decltype(&hkGetHoverName)>()(obj, out);
+
+    if (out && ItemTooltip::instance && ItemTooltip::instance->isEnabled()) {
+        auto* client = SDK::ClientInstance::get();
+        if (client && client->minecraftGame && !client->minecraftGame->isCursorGrabbed()) {
+            ItemTooltip::instance->rememberHoverName(obj, *out);
+        }
+    }
+
+    return result;
 }
 
 float GenericHooks::hkGetTimeOfDay(SDK::Dimension* obj, int time, float a) {
@@ -521,8 +542,14 @@ GenericHooks::GenericHooks()
     OutlineSelectionHook =
         addHook(Signatures::LevelRendererPlayer_renderOutlineSelection.result,
                 LevelRendererPlayer_renderOutlineSelection, "LevelRendererPlayer::renderOutlineSelection");
-    // RenderGuiItemNewHook = addHook(Signatures::ItemRenderer_renderGuiItemNew.result, hkRenderGuiItemNew,
-    // "ItemRenderer::renderGuiItemNew");
+    if (Signatures::ItemStackBase_getHoverName.result) {
+        GetHoverNameHook = addHook(Signatures::ItemStackBase_getHoverName.result, hkGetHoverName,
+                                   "ItemStackBase::getHoverName");
+    }
+    if (Signatures::ItemRenderer_renderGuiItemNew.result) {
+        RenderGuiItemNewHook = addHook(Signatures::ItemRenderer_renderGuiItemNew.result, hkRenderGuiItemNew,
+                                       "ItemRenderer::renderGuiItemNew");
+    }
 
     FogColorHook = addHook(Signatures::Dimension_getSkyColor.result, hkGetFogColor, "Dimension::getFogColor");
     GetTimeOfDayHook = addHook(Signatures::Dimension_getTimeOfDay.result, hkGetTimeOfDay, "Dimension::getTimeOfDay");

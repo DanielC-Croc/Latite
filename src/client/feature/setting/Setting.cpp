@@ -21,10 +21,7 @@ bool Setting::shouldRender(SettingGroup& group) {
         return result;
     };
 
-    // Conditions normally point at a sibling setting, but modules may also gate
-    // their advanced options on a client-wide switch such as "advancedConfigs".
-    auto matched = evaluate(group);
-    if (!matched) matched = evaluate(Latite::getSettings());
+    auto const matched = evaluate(group);
 
     const bool has = matched.value_or(false);
     return condition.type == Condition::EQUALS ? has : !has;
