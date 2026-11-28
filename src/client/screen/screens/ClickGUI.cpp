@@ -83,6 +83,7 @@ namespace {
 
 ClickGUI::ClickGUI() {
     Latite::get().addTextBox(&this->searchTextBox);
+    Latite::get().addTextBox(&this->profileNameBox);
 
     this->key = Latite::get().getMenuKey();
 
@@ -100,7 +101,10 @@ ClickGUI::ClickGUI() {
     Eventing::get().listen<RendererCleanupEvent>(this, (EventListenerFunc)&ClickGUI::onCleanup, 1, true);
     Eventing::get().listen<RendererInitEvent>(this, (EventListenerFunc)&ClickGUI::onInit, 1, true);
     Eventing::get().listen<KeyUpdateEvent>(this, (EventListenerFunc)&ClickGUI::onKey, 1);
-    Eventing::get().listen<ClickEvent>(this, (EventListenerFunc)&ClickGUI::onClick, 1);
+    // Ahead of Screen (priority 3) so the modal can consume its click before the
+    // button state is latched for the frame. Non-modal clicks fall through and
+    // Screen still records and cancels them.
+    Eventing::get().listen<ClickEvent>(this, (EventListenerFunc)&ClickGUI::onClick, 4);
 }
 
 void ClickGUI::buildTree() {
@@ -117,6 +121,7 @@ void ClickGUI::buildTree() {
     config.id = "config";
     config.label = L"Config";
     config.children.push_back({ "config.client", L"Client", NodeKind::ConfigGroup, Module::GAME });
+    config.children.push_back({ "config.profiles", L"Profiles", NodeKind::Profiles, Module::GAME });
 
     // Config -> Menu -> one page per appearance area.
     GuiNode menu;
@@ -248,6 +253,7 @@ std::vector<ClickGUI::GuiItem> ClickGUI::itemsFor(GuiNode& node) {
             });
         }
         break;
+    case NodeKind::Profiles:
     case NodeKind::Folder:
     default:
         break;
@@ -336,14 +342,19 @@ void ClickGUI::drawToggle(D2DUtil& dc, d2d::Rect const& rc, bool enabled, float 
 }
 
 void ClickGUI::renderTreeNode(D2DUtil& dc, GuiNode& node, int depth, float& y, d2d::Rect const& sidebar,
-                              float rowHeight, float indent, Vec2 const& cursorPos) {
+                              float rowHeight, float indent, Vec2 const& cursorPos,
+                              std::optional<d2d::Rect> hitClip) {
     const float padX = px(10.f);
     d2d::Rect row { sidebar.left + padX + indent * static_cast<float>(depth), y, sidebar.right - padX,
                     y + rowHeight };
 
     const bool hasChildren = !node.children.empty();
     const bool isSelected = node.id == selectedNodeId && !hasChildren;
-    const bool hovered = row.contains(cursorPos);
+    // Children slide during expand/collapse and are visually clipped. Do not
+    // let their hitboxes extend outside that clip, or a click on a parent row
+    // can land on an invisible child and change the selected page.
+    const bool pointerVisible = !hitClip || hitClip->contains(cursorPos);
+    const bool hovered = pointerVisible && row.contains(cursorPos);
     const float round = px(style.controlRadius);
 
     if (hovered && !isSelected) {
@@ -409,11 +420,12 @@ void ClickGUI::renderTreeNode(D2DUtil& dc, GuiNode& node, int depth, float& y, d
 
     if (expand > 0.f && blockHeight > 0.f) {
         const float clipTop = y;
+        d2d::Rect childClip { sidebar.left, clipTop, sidebar.right, clipTop + blockHeight * expand };
         dc.ctx->PushAxisAlignedClip({ sidebar.left, clipTop, sidebar.right, clipTop + blockHeight * expand },
                                     D2D1_ANTIALIAS_MODE_ALIASED);
         float childY = clipTop - blockHeight * (1.f - expand);
         for (auto& child : node.children) {
-            renderTreeNode(dc, child, depth + 1, childY, sidebar, rowHeight, indent, cursorPos);
+            renderTreeNode(dc, child, depth + 1, childY, sidebar, rowHeight, indent, cursorPos, childClip);
         }
         dc.ctx->PopAxisAlignedClip();
     }
@@ -714,6 +726,11 @@ float ClickGUI::drawModuleCard(D2DUtil& dc, Module* mod, d2d::Rect const& tile, 
 }
 
 void ClickGUI::renderItems(D2DUtil& dc, GuiNode& node, d2d::Rect const& region, Vec2 const& cursorPos) {
+    if (node.kind == NodeKind::Profiles) {
+        renderProfiles(dc, region, cursorPos);
+        return;
+    }
+
     auto items = itemsFor(node);
 
     const std::wstring search = lowercase(searchTextBox.getText());
@@ -926,6 +943,343 @@ void ClickGUI::drawScrollbar(D2DUtil& dc, d2d::Rect const& region, Vec2 const& c
                             trackWidth * 0.5f);
 }
 
+void ClickGUI::renderProfiles(D2DUtil& dc, d2d::Rect const& region, Vec2 const& cursorPos) {
+    stickyHeader.clear();
+    disableSettingInteraction = false;
+
+    scroll = std::clamp(scroll, 0.f, scrollMax);
+    lerpScroll =
+        std::lerp(lerpScroll, scroll, std::clamp(Latite::getRenderer().getDeltaTime() * 0.45f * style.motionSpeed, 0.f, 1.f));
+
+    if (profilePending.action != ProfilePendingAction::None &&
+        std::chrono::steady_clock::now() - profilePending.at > std::chrono::seconds(6)) {
+        clearProfilePending();
+    }
+
+    auto& configs = Latite::getConfigManager();
+    const auto profiles = configs.getProfiles();
+
+    const float gap = px(GuiTheme::spaceSm);
+    const float width = region.getWidth() - px(12.f);
+    const float pad = px(GuiTheme::spaceSm);
+    const float round = px(style.cardRadius);
+    const float addHeight = px(58.f);
+    const float cardHeight = px(64.f);
+
+    float y = region.top - lerpScroll;
+    float contentHeight = 0.f;
+
+    // Add is a normal card at the top of the page: one click opens the naming
+    // dialog, and creating it snapshots the current client state.
+    d2d::Rect addRect { region.left, y, region.left + width, y + addHeight };
+    const bool addHovered = shouldSelect(addRect, cursorPos);
+    dc.fillRoundedRectangle(addRect, theme.card, round);
+    if (addHovered) dc.fillRoundedRectangle(addRect, theme.hover, round);
+    dc.drawRoundedRectangle(addRect, theme.outline, round, 1.f, DrawUtil::OutlinePosition::Inside);
+
+    const float plusSize = px(26.f);
+    d2d::Rect plusRect { addRect.left + pad, addRect.centerY(plusSize), addRect.left + pad + plusSize,
+                         addRect.centerY(plusSize) + plusSize };
+    dc.fillRoundedRectangle(plusRect, theme.accent.asAlpha(GuiTheme::alphaAccentFill), plusSize * 0.5f);
+    dc.drawSingleLineFitted(plusRect, L"+", theme.accent, FontSelection::PrimaryRegular, px(18.f),
+                            DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+    d2d::Rect addName { plusRect.right + px(10.f), addRect.top + px(8.f), addRect.right - pad,
+                        addRect.top + px(31.f) };
+    d2d::Rect addDesc { addName.left, addName.bottom - px(1.f), addName.right, addRect.bottom - px(7.f) };
+    dc.drawSingleLineFitted(addName, L"Add profile", theme.mutedAt(GuiTheme::alphaText),
+                            FontSelection::PrimarySemilight, px(13.f), DWRITE_TEXT_ALIGNMENT_LEADING,
+                            DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    dc.drawSingleLineFitted(addDesc, L"Save your current settings as a new profile.",
+                            theme.mutedAt(GuiTheme::alphaTextDescription), FontSelection::PrimaryRegular, px(10.f),
+                            DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+    if (addHovered && justClicked[0]) {
+        playClickSound();
+        openProfileDialog();
+    }
+
+    y += addHeight + gap;
+    contentHeight += addHeight + gap;
+
+    if (profiles.empty()) {
+        d2d::Rect empty { region.left + pad, y + px(10.f), region.left + width - pad, y + px(44.f) };
+        dc.drawSingleLineFitted(empty, L"No profiles yet. Add one above to save your current setup.",
+                                theme.mutedAt(GuiTheme::alphaTextMuted), FontSelection::PrimaryRegular, px(11.f),
+                                DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        contentHeight += px(56.f);
+    } else {
+        for (auto const& name : profiles) {
+            const bool active = configs.isProfileLoaded(name);
+            const bool loadArmed =
+                profilePending.action == ProfilePendingAction::Load && profilePending.name == name;
+            const bool deleteArmed =
+                profilePending.action == ProfilePendingAction::Delete && profilePending.name == name;
+
+            d2d::Rect card { region.left, y, region.left + width, y + cardHeight };
+            const bool hovered = shouldSelect(card, cursorPos);
+
+            dc.fillRoundedRectangle(card, theme.card, round);
+            if (hovered) dc.fillRoundedRectangle(card, theme.hover, round);
+            if (loadArmed || deleteArmed) {
+                dc.fillRoundedRectangle(card, d2d::Color::RGB(0xC0, 0x4B, 0x3F).asAlpha(0.18f), round);
+            }
+
+            const d2d::Color border = loadArmed || deleteArmed
+                                          ? d2d::Color::RGB(0xC0, 0x4B, 0x3F).asAlpha(0.90f)
+                                          : (active ? theme.accent.asAlpha(GuiTheme::alphaAccentLine) : theme.outline);
+            dc.drawRoundedRectangle(card, border, round, 1.f, DrawUtil::OutlinePosition::Inside);
+
+            const float deleteWidth = px(62.f);
+            const float deleteHeight = px(26.f);
+            d2d::Rect deleteRect { card.right - pad - deleteWidth, card.centerY(deleteHeight),
+                                   card.right - pad, card.centerY(deleteHeight) + deleteHeight };
+            const bool deleteHovered = shouldSelect(deleteRect, cursorPos);
+
+            dc.fillRoundedRectangle(deleteRect,
+                                    deleteArmed ? d2d::Color::RGB(0xC0, 0x4B, 0x3F).asAlpha(0.55f)
+                                                : (deleteHovered ? theme.hover : theme.track),
+                                    px(style.controlRadius));
+            dc.drawRoundedRectangle(deleteRect, deleteArmed ? border : theme.outline, px(style.controlRadius), 1.f,
+                                    DrawUtil::OutlinePosition::Inside);
+            dc.drawSingleLineFitted(deleteRect, deleteArmed ? L"Confirm" : L"Delete",
+                                    theme.mutedAt(GuiTheme::alphaText), FontSelection::PrimaryRegular, px(10.f),
+                                    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+            d2d::Rect nameRect { card.left + pad, card.top + px(8.f), deleteRect.left - pad,
+                                 card.top + px(31.f) };
+            d2d::Rect descRect { nameRect.left, nameRect.bottom - px(1.f), nameRect.right,
+                                 card.bottom - px(7.f) };
+
+            std::wstring description = active ? L"Active profile - click to load again."
+                                              : L"Click to load this profile.";
+            if (loadArmed) description = L"Click again to load and replace your current settings.";
+            else if (deleteArmed) description = L"Click Confirm to delete this profile.";
+
+            dc.drawSingleLineFitted(nameRect, name, active ? theme.accent : theme.mutedAt(GuiTheme::alphaText),
+                                    FontSelection::PrimarySemilight, px(13.f), DWRITE_TEXT_ALIGNMENT_LEADING,
+                                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            dc.drawSingleLineFitted(descRect, description,
+                                    loadArmed || deleteArmed ? border
+                                                             : theme.mutedAt(GuiTheme::alphaTextDescription),
+                                    FontSelection::PrimaryRegular, px(10.f), DWRITE_TEXT_ALIGNMENT_LEADING,
+                                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+            if (justClicked[0] && deleteHovered) {
+                playClickSound();
+                if (deleteArmed) {
+                    deleteProfile(name);
+                } else {
+                    profilePending = { ProfilePendingAction::Delete, name, std::chrono::steady_clock::now() };
+                }
+            } else if (justClicked[0] && hovered) {
+                playClickSound();
+                if (loadArmed) {
+                    loadProfile(name);
+                } else {
+                    profilePending = { ProfilePendingAction::Load, name, std::chrono::steady_clock::now() };
+                }
+            }
+
+            y += cardHeight + gap;
+            contentHeight += cardHeight + gap;
+        }
+    }
+
+    scrollMax = std::max(0.f, contentHeight - region.getHeight());
+    drawScrollbar(dc, region, cursorPos);
+}
+
+void ClickGUI::openProfileDialog() {
+    clearProfilePending();
+    searchTextBox.setSelected(false);
+    for (auto& [setting, box] : settingBoxes) {
+        (void)setting;
+        if (box) box->setSelected(false);
+    }
+    for (auto& box : pickerTextBoxes) box.setSelected(false);
+
+    profileDialog = {};
+    profileDialog.open = true;
+    profileDialogRect = {};
+    profileNameRect = {};
+    profileCancelRect = {};
+    profileCreateRect = {};
+    profileCaretFromClick = false;
+    profileCreateRequested = false;
+    profileNameBox.reset();
+    profileNameBox.setCaretLocation(0);
+    profileNameBox.setSelected(true);
+}
+
+void ClickGUI::closeProfileDialog() {
+    profileDialog.open = false;
+    profileDialog.error.clear();
+    profileDialog.errorFor.clear();
+    profileCaretFromClick = false;
+    profileCreateRequested = false;
+    profileNameBox.setSelected(false);
+}
+
+void ClickGUI::clearProfilePending() {
+    profilePending = {};
+}
+
+void ClickGUI::createProfileFromDialog() {
+    auto& configs = Latite::getConfigManager();
+    const std::wstring name = ConfigManager::normalizeProfileName(profileNameBox.getText());
+    const std::wstring error = configs.profileNameError(name);
+    if (!error.empty()) {
+        profileDialog.error = error;
+        profileDialog.errorFor = profileNameBox.getText();
+        return;
+    }
+
+    if (!configs.saveTo(name)) {
+        profileDialog.error = L"Could not save the profile. Check the Configs folder.";
+        profileDialog.errorFor = profileNameBox.getText();
+        return;
+    }
+
+    closeProfileDialog();
+    Latite::getNotifications().push(L"Saved profile \"" + name + L"\".");
+}
+
+void ClickGUI::loadProfile(std::wstring const& name) {
+    auto& configs = Latite::getConfigManager();
+    if (!configs.saveCurrentConfig()) {
+        Latite::getNotifications().push(L"Could not save the current settings before loading.");
+        return;
+    }
+    if (!configs.loadUserConfig(name)) {
+        Latite::getNotifications().push(L"Could not load profile \"" + name + L"\".");
+        return;
+    }
+
+    configs.applyGlobalConfig();
+    configs.applyModuleConfig();
+    clearProfilePending();
+    Latite::getNotifications().push(L"Loaded profile \"" + name + L"\".");
+}
+
+void ClickGUI::deleteProfile(std::wstring const& name) {
+    if (!Latite::getConfigManager().deleteProfile(name)) {
+        Latite::getNotifications().push(L"Could not delete profile \"" + name + L"\".");
+        return;
+    }
+
+    clearProfilePending();
+    Latite::getNotifications().push(L"Deleted profile \"" + name + L"\".");
+}
+
+void ClickGUI::drawProfileDialog(D2DUtil& dc) {
+    const auto screen = Latite::getRenderer().getScreenSize();
+    const auto cursorPos = SDK::ClientInstance::get()->cursorPos;
+
+    // Keep the dialog in the same coordinate space as the rest of the menu.
+    // Centering it on the screen instead made its small buttons hard to hit on
+    // some window/DPI layouts.
+    const float width = std::min(px(440.f), rect.getWidth() - px(48.f));
+    const float height = std::min(px(244.f), rect.getHeight() - px(32.f));
+    d2d::Rect dialog { rect.center().x - width * 0.5f, rect.center().y - height * 0.5f,
+                       rect.center().x + width * 0.5f, rect.center().y + height * 0.5f };
+    profileDialogRect = dialog;
+
+    // The click handler tests raw cursor coordinates, so paint the modal in that
+    // same space. A transform left on the context by another overlay would
+    // otherwise shift the visible dialog away from its own hitboxes.
+    D2D1::Matrix3x2F savedTransform;
+    dc.ctx->GetTransform(&savedTransform);
+    dc.ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+
+    if (!profileDialog.error.empty() && profileDialog.errorFor != profileNameBox.getText()) {
+        profileDialog.error.clear();
+    }
+
+    dc.fillRectangle({ 0.f, 0.f, screen.width, screen.height }, d2d::Color(0.f, 0.f, 0.f, 0.48f));
+    dc.fillRoundedRectangle(dialog, theme.panel, px(style.panelRadius));
+    dc.drawRoundedRectangle(dialog, theme.outline, px(style.panelRadius), 1.f, DrawUtil::OutlinePosition::Inside);
+
+    const float pad = px(GuiTheme::spaceMd);
+    float y = dialog.top + px(18.f);
+
+    d2d::Rect title { dialog.left + pad, y, dialog.right - pad, y + px(24.f) };
+    dc.drawSingleLineFitted(title, L"New profile", theme.mutedAt(GuiTheme::alphaText),
+                            FontSelection::PrimarySemilight, px(16.f), DWRITE_TEXT_ALIGNMENT_LEADING,
+                            DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    y = title.bottom + px(2.f);
+
+    d2d::Rect subtitle { dialog.left + pad, y, dialog.right - pad, y + px(18.f) };
+    dc.drawSingleLineFitted(subtitle, L"Name this snapshot of your current settings.",
+                            theme.mutedAt(GuiTheme::alphaTextDescription), FontSelection::PrimaryRegular, px(10.f),
+                            DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    y = subtitle.bottom + px(12.f);
+
+    d2d::Rect label { dialog.left + pad, y, dialog.right - pad, y + px(14.f) };
+    dc.drawSingleLineFitted(label, L"Name", theme.mutedAt(GuiTheme::alphaTextDescription),
+                            FontSelection::PrimaryRegular, px(10.f), DWRITE_TEXT_ALIGNMENT_LEADING,
+                            DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    y = label.bottom + px(4.f);
+
+    d2d::Rect nameRect { dialog.left + pad, y, dialog.right - pad, y + px(36.f) };
+    profileNameRect = nameRect;
+    profileNameBox.setRect(nameRect);
+    profileNameBox.render(dc, px(style.controlRadius), theme.track, theme.mutedAt(GuiTheme::alphaText));
+    if (profileNameBox.isSelected()) {
+        dc.drawRoundedRectangle(nameRect, theme.accent, px(style.controlRadius), 1.f,
+                                DrawUtil::OutlinePosition::Inside);
+    }
+
+    // The click handler cannot measure text, so a click in the field queues the
+    // caret placement for the next draw.
+    if (profileCaretFromClick) {
+        profileNameBox.setCaretFromMouse(dc, profileCaretClickX);
+        profileCaretFromClick = false;
+    }
+
+    if (!profileDialog.error.empty()) {
+        d2d::Rect errorRect { nameRect.left, nameRect.bottom + px(4.f), nameRect.right,
+                              nameRect.bottom + px(20.f) };
+        dc.drawSingleLineFitted(errorRect, profileDialog.error,
+                                d2d::Color::RGB(0xF0, 0x6B, 0x5F), FontSelection::PrimaryRegular, px(10.f),
+                                DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
+
+    // Two wide footer buttons. The old compact pair was easy to miss, and a miss
+    // inside the panel looks like the dialog ignoring clicks.
+    const float buttonHeight = px(36.f);
+    const float buttonGap = px(10.f);
+    const float footerTop = dialog.bottom - pad - buttonHeight;
+    const float buttonWidth = (dialog.getWidth() - pad * 2.f - buttonGap) * 0.5f;
+    d2d::Rect cancelRect { dialog.left + pad, footerTop, dialog.left + pad + buttonWidth, dialog.bottom - pad };
+    d2d::Rect createRect { cancelRect.right + buttonGap, footerTop, dialog.right - pad, dialog.bottom - pad };
+    profileCancelRect = cancelRect;
+    profileCreateRect = createRect;
+
+    const bool cancelHovered = cancelRect.contains(cursorPos);
+    const bool createHovered = createRect.contains(cursorPos);
+    dc.fillRoundedRectangle(cancelRect, cancelHovered ? theme.hover : theme.track, px(style.controlRadius));
+    if (cancelHovered) {
+        dc.drawRoundedRectangle(cancelRect, theme.accent.asAlpha(0.55f), px(style.controlRadius), 1.f,
+                                DrawUtil::OutlinePosition::Inside);
+    }
+    dc.drawSingleLineFitted(cancelRect, L"Cancel", theme.mutedAt(GuiTheme::alphaText),
+                            FontSelection::PrimaryRegular, px(11.f), DWRITE_TEXT_ALIGNMENT_CENTER,
+                            DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    dc.fillRoundedRectangle(createRect,
+                            theme.accent.asAlpha(createHovered ? 0.52f : GuiTheme::alphaAccentFill),
+                            px(style.controlRadius));
+    if (createHovered) {
+        dc.drawRoundedRectangle(createRect, theme.accent, px(style.controlRadius), 1.f,
+                                DrawUtil::OutlinePosition::Inside);
+    }
+    dc.drawSingleLineFitted(createRect, L"Save profile", theme.mutedAt(GuiTheme::alphaText),
+                            FontSelection::PrimaryRegular, px(11.f), DWRITE_TEXT_ALIGNMENT_CENTER,
+                            DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+    dc.ctx->SetTransform(savedTransform);
+}
+
 void ClickGUI::renderConfigItems(D2DUtil& dc, std::vector<GuiItem>& items, d2d::Rect const& region,
                                  Vec2 const& cursorPos, SettingGroup& globalGroup) {
     scroll = std::clamp(scroll, 0.f, scrollMax);
@@ -1036,6 +1390,13 @@ void ClickGUI::onRender(Event&) {
         jumpModule = std::nullopt;
     }
 
+    // Saving touches config files, so it runs here on the render thread rather
+    // than inside the game's mouse-input callback.
+    if (profileCreateRequested) {
+        profileCreateRequested = false;
+        createProfileFromDialog();
+    }
+
     bool shouldArrow = true;
 
     if (colorPicker.setting) addLayer(cPickerRect);
@@ -1051,6 +1412,7 @@ void ClickGUI::onRender(Event&) {
 
     auto& rend = Latite::getRenderer();
     const auto ss = rend.getScreenSize();
+    if (profileDialog.open) addLayer({ 0.f, 0.f, ss.width, ss.height });
     // Scale by the tighter axis so a narrow window shrinks the menu instead of
     // letting it spill past the screen edge.
     adaptedScale = std::min(ss.width / 1920.f, ss.height / 1080.f);
@@ -1427,6 +1789,14 @@ void ClickGUI::onRender(Event&) {
         }
     }
 
+    if (profileDialog.open) {
+        drawProfileDialog(dc);
+        if (profileNameBox.getRect().contains(cursorPos)) {
+            cursor = Cursor::IBeam;
+            shouldArrow = false;
+        }
+    }
+
     this->clearLayers();
 
     dc.ctx->SetTransform(oTransform);
@@ -1458,6 +1828,16 @@ void ClickGUI::onCleanup(Event&) {
 void ClickGUI::onKey(Event& evGeneric) {
     auto& ev = reinterpret_cast<KeyUpdateEvent&>(evGeneric);
     if (ev.getKey() == VK_F11) return;
+
+    if (profileDialog.open) {
+        if (ev.isDown() && ev.getKey() == VK_ESCAPE) {
+            closeProfileDialog();
+        } else if (ev.isDown() && ev.getKey() == VK_RETURN) {
+            createProfileFromDialog();
+        }
+        ev.setCancelled(true);
+        return;
+    }
 
     if (searchTextBox.isSelected()) {
         ev.setCancelled(true);
@@ -1521,8 +1901,32 @@ void ClickGUI::onKey(Event& evGeneric) {
 
 void ClickGUI::onClick(Event& evGeneric) {
     auto& ev = reinterpret_cast<ClickEvent&>(evGeneric);
-    if (ev.getMouseButton() > 0) {
-        ev.setCancelled(true);
+
+    // The modal is handled here, on the click itself, rather than while drawing:
+    // no frame of button state has to line up for the buttons to respond.
+    if (profileDialog.open) {
+        if (ev.getClickType() == ClickEvent::ClickType::Left && ev.isDown()) {
+            const auto cursorPos = SDK::ClientInstance::get()->cursorPos;
+            if (profileCancelRect.contains(cursorPos)) {
+                playClickSound();
+                closeProfileDialog();
+            } else if (profileCreateRect.contains(cursorPos)) {
+                playClickSound();
+                profileCreateRequested = true;
+            } else if (profileNameRect.contains(cursorPos)) {
+                profileNameBox.setSelected(true);
+                profileCaretFromClick = true;
+                profileCaretClickX = cursorPos.x;
+            } else if (!profileDialogRect.contains(cursorPos)) {
+                closeProfileDialog();
+            }
+            // Consume the press so the page under the modal never reacts to it.
+            ev.setCancelled(true);
+        } else if (ev.getClickType() == ClickEvent::ClickType::Wheel) {
+            ev.setCancelled(true);
+        }
+        // Releases are left to Screen so it can clear the button state.
+        return;
     }
 
     if (ev.getClickType() == ClickEvent::ClickType::Wheel) {
@@ -1531,7 +1935,8 @@ void ClickGUI::onClick(Event& evGeneric) {
         return;
     }
 
-    if (ev.getClickType() != ClickEvent::ClickType::Left) return;
+    // Everything else falls through so Screen records the button state and
+    // cancels the click before the game sees it.
 }
 
 void ClickGUI::onEnable(bool ignoreAnims) {
@@ -1552,6 +1957,8 @@ void ClickGUI::onEnable(bool ignoreAnims) {
 }
 
 void ClickGUI::onDisable() {
+    closeProfileDialog();
+    clearProfilePending();
     capturedKey = 0;
     activeSetting = nullptr;
     dropdownSetting = nullptr;

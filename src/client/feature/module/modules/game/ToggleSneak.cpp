@@ -6,8 +6,8 @@
 
 ToggleSneak::ToggleSneak()
     : Module("togglesneak", L"Toggle Sneak",
-             L"Press your crouch key to stay crouched until you press it again.", Module::GAME,
-             Module::nokeybind) {
+             L"Press your crouch key to stay crouched until you press it again.",
+             Module::GAME) {
     Eventing::get().listen<AfterMoveEvent, &ToggleSneak::onAfterMove>(this, 0, true);
 }
 

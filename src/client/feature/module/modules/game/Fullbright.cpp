@@ -3,8 +3,8 @@
 #include "client/event/events/GammaEvent.h"
 
 Fullbright::Fullbright()
-    : Module("fullbright", L"Fullbright", L"Lights up the world by overriding the gamma option.", Module::GAME,
-             Module::nokeybind) {
+    : Module("fullbright", L"Fullbright", L"Lights up the world by overriding the gamma option.",
+             Module::GAME) {
     listen<GammaEvent>(static_cast<EventListenerFunc>(&Fullbright::onGamma));
 }
 

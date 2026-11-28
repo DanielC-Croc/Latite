@@ -25,6 +25,7 @@
 #include "modules/hud/ReachDisplay.h"
 #include "modules/hud/ItemNotifier.h"
 #include "modules/game/Freelook.h"
+#include "modules/game/Hitboxes.h"
 
 // Built-in modules. Register new ones here: everything else (ClickGUI listing,
 // HUD editor, settings panels, keybinds and config serialization) iterates this
@@ -53,6 +54,7 @@ ModuleManager::ModuleManager() {
     this->items.push_back(std::make_shared<ReachDisplay>());
     this->items.push_back(std::make_shared<ItemNotifier>());
     this->items.push_back(std::make_shared<Freelook>());
+    this->items.push_back(std::make_shared<Hitboxes>());
 
     for (auto& mod : items) {
         mod->onInit();

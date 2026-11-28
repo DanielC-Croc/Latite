@@ -7,8 +7,8 @@
 
 LowHealthIndicator::LowHealthIndicator()
     : Module("lowhealth", L"Low Health Indicator",
-             L"Draws a vignette around the screen that intensifies as your health drops.", Module::GAME,
-             Module::nokeybind) {
+             L"Draws a vignette around the screen that intensifies as your health drops.",
+             Module::GAME) {
     addSetting("color", L"Vignette colour", L"Colour of the vignette.", color);
     addSliderSetting("threshold", L"Threshold", L"Start showing the vignette below this health value.", threshold,
                      FloatValue(1.f), FloatValue(20.f), FloatValue(0.5f));

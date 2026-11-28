@@ -250,7 +250,7 @@ bool validSlotRecord(char* p) {
 
 ShulkerPreview::ShulkerPreview()
     : Module("shulkerpreview", L"Shulker Preview", L"Shows the contents of the hovered shulker box.",
-             Module::GAME, Module::nokeybind) {
+             Module::GAME) {
     instance = this;
     // Vaulted modules are not listed in the ClickGUI at all.
     visible = false;

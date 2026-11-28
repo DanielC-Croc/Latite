@@ -1,5 +1,7 @@
 #pragma once
 #include "client/config/Config.h"
+#include <string>
+#include <vector>
 
 class ConfigManager final : public Manager<Config> {
 public:
@@ -16,7 +18,16 @@ public:
     bool saveTo(std::wstring const& name);
     bool loadUserConfig(std::wstring const& name);
 
-    std::filesystem::path getUserPath();
+    // User profiles are every JSON config except the default config. The
+    // name is the file stem, so profiles keep their display name on disk.
+    [[nodiscard]] std::vector<std::wstring> getProfiles() const;
+    [[nodiscard]] std::wstring profileNameError(std::wstring const& name) const;
+    [[nodiscard]] bool isProfileLoaded(std::wstring const& name) const;
+    bool deleteProfile(std::wstring const& name);
+
+    static std::wstring normalizeProfileName(std::wstring name);
+
+    std::filesystem::path getUserPath() const;
 
 private:
     std::shared_ptr<Config> masterConfig;
@@ -24,4 +35,7 @@ private:
 
     bool load(std::shared_ptr<Config> cfg);
     bool save(std::shared_ptr<Config> cfg);
+
+    [[nodiscard]] std::filesystem::path profilePath(std::wstring const& name) const;
+    [[nodiscard]] bool profileExists(std::wstring const& name) const;
 };

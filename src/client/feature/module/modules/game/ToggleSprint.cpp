@@ -6,8 +6,8 @@
 
 ToggleSprint::ToggleSprint()
     : Module("togglesprint", L"Auto Sprint",
-             L"Press your sprint key to sprint automatically until you press it again.", Module::GAME,
-             Module::nokeybind) {
+             L"Press your sprint key to sprint automatically until you press it again.",
+             Module::GAME) {
     Eventing::get().listen<AfterMoveEvent, &ToggleSprint::onAfterMove>(this, 0, true);
 }
 

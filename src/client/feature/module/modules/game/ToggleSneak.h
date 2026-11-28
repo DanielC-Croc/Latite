@@ -9,7 +9,6 @@ public:
     ToggleSneak();
 
     void onDisable() override;
-    bool handlesOwnKeybind() override { return true; }
 
 private:
     void onAfterMove(Event& ev);

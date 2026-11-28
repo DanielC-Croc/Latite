@@ -1795,3 +1795,74 @@ the texture queue helpers and all related HUD helper methods. Restored the origi
 backgrounds, rounded Armor/Inventory slot backgrounds, and rounded Keystroke key rendering. The sync
 button sizing and zero-count icon fallback from the previous pass remain. Build: out/build/run-build.bat
 exit 0, Latite.dll 4,540,928 bytes at 15:48:50.
+
+=== Pass 77 - Config profiles (2026-11-28) ===
+Added Config -> Profiles as a separate config subcategory. The page has an Add profile card at the
+top; it opens a naming dialog and saves the current settings to Configs/<name>.json with validation
+for empty, duplicate, reserved and invalid Windows names. Each profile is a module-like card showing
+whether it is the active config. Loading needs a second click and saves the current config before
+applying the profile's global and module settings. Deleting also needs a second click and removes the
+profile file; deleting the active profile falls back to the default config. Build:
+out/build/run-build.bat exit 0, Latite.dll 4,566,528 bytes at 16:18:25.
+
+=== Pass 78 - Fix profile dialog hits and sidebar redirects (2026-11-28) ===
+Constrained sidebar row hit testing to the animated child clip, so expanding or collapsing Menu can no
+longer activate a clipped child row and switch away from Profiles. Centered the profile naming dialog
+in the menu's coordinate space and made the Cancel/Save hover states explicit. Build:
+out/build/run-build.bat exit 0, Latite.dll 4,567,040 bytes at 16:28:07.
+
+=== Pass 79 - Handle profile dialog clicks on the click event (2026-11-28) ===
+Moved the naming dialog's Cancel/Save/outside-click handling out of the render pass and into the
+ClickEvent handler, which now runs ahead of Screen's button latching, and cached the dialog's rects so
+each click tests exactly what was painted. The modal is painted with an identity transform so a stray
+context transform cannot separate the visible buttons from their hitboxes. Cancel and Save are now
+wide footer buttons, and saving is deferred to the render thread. Build: out/build/run-build.bat exit
+0, Latite.dll 4,568,064 bytes at 17:42.
+
+=== Pass 80 - Hitboxes module (2026-11-28) ===
+Added Hitboxes under Modules -> Game: draws the collision box of every entity in the world from the
+runtime actor list on RenderLevelEvent, using the same immediate line-list/mesh path as the scripting
+Graphics3D object. Settings cover box colour, an eye-level cross line with its own colour, a looking-at
+line computed from the actor's yaw/pitch, and a toggle for item entities. The local player and actors
+missing their AABB or state-vector components are skipped. Settings reuse the existing
+client.module.hitboxes.* strings already present in the language files. Build: out/build/run-build.bat
+exit 0, Latite.dll 4,579,328 bytes at 18:08.
+
+=== Pass 81 - Hitboxes options and keybinds on every module (2026-11-28) ===
+Hitboxes gained Only players, which limits boxes to actual players, and Hit indicator, which draws the
+box in a separate colour (red by default) when the local player's eyes are within the configured hit
+distance of the entity's hitbox, plus a Hit distance slider (1-8 blocks, default 3). The distance test
+matches what the game uses for a hit: eye point to the closest point of the target box. Removed
+Module::nokeybind from Fullbright, Low Health Indicator, Item Tooltip, Shulker Preview, Toggle Sneak,
+Toggle Sprint and Hitboxes, so every module now gets the same assignable Key setting as the HUD
+modules and ModuleManager toggles it from anywhere in game. Toggle Sneak and Toggle Sprint no longer
+override handlesOwnKeybind, so their new module key works while their crouch/sprint-key behaviour is
+unchanged. Build: out/build/run-build.bat exit 0, Latite.dll 4,582,912 bytes at 18:15.
+
+=== Pass 82 - Hit indicator requires aim, reach and line of sight (2026-11-28) ===
+The hit indicator now only colours a box when that entity is the true crosshair target: the view ray
+from the local player's eye has to enter the entity's box (slab test against the AABB) within the Hit
+distance, and the game's pick result must not report a block closer than that point, so a wall between
+you and the entity no longer highlights it. Boxes are collected in a first pass so the nearest
+intersected box wins before anything is drawn; looking-at lines now share the same yaw/pitch helper.
+Build: out/build/run-build.bat exit 0, Latite.dll 4,584,448 bytes at 18:19.
+
+=== Pass 83 - Hit indicator aim no longer depends on rotation order (2026-11-28) ===
+The indicator never lit, so the aim test stopped guessing the yaw/pitch convention. Aim now comes from
+the camera's forward axis taken out of GameRenderer::lastViewMatrix (the same matrix WorldToScreen
+uses), and the game's own HitResult is used as a second, independent signal: when it reports an ENTITY
+hit, the box containing its hit point counts as aimed at. Block occlusion still cancels a target when
+the pick result reports a closer block. Looking-at lines keep the rotation-based helper, so they remain
+the visible check on that convention. Build: out/build/run-build.bat exit 0, Latite.dll 4,584,960
+bytes at 18:24.
+
+=== Pass 84 - Hit indicator vaulted (2026-11-28) ===
+User: it still never lights up, remove the hit indicator completely and vault it. The three settings
+(hitIndicator, hitIndicatorColor, hitDistance) are no longer registered, so they are gone from the
+ClickGUI and stop being saved; the whole aim/target-selection block now sits behind
+Hitboxes::hitIndicatorVaulted and `if constexpr (!hitIndicatorVaulted)`, keeping cameraForward(),
+rayHitsBox(), boxContainsPoint(), distanceToBox() and the ENTITY pick-point test compiled but never
+run. Added "Vaulted Modules and Settings.txt" indexing every vaulted module (Client Time & Weather,
+Freelook, Shulker Preview, Item Tooltip) with config keys and revive steps, plus the vaulted hit
+indicator settings, and pointed the plan's VAULTED MODULES section at it. Build: run-build.bat exit 0,
+Latite.dll 4,582,400 bytes at 18:51.

@@ -72,6 +72,10 @@ immediately: it never draws and never changes anything. Vaulted modules also
 set visible = false, so they are not listed in the ClickGUI at all. Remove
 the `vaulted` early returns (and the visible flag) to revive one.
 
+Every vaulted module and vaulted setting is indexed, with its config keys and
+revive steps, in "Vaulted Modules and Settings.txt". Keep that list and this
+section in sync whenever something is vaulted or revived.
+
   3. Shulker previewer
      Files: src/client/feature/module/modules/game/ShulkerPreview.h / .cpp
      State: reads ContainerScreenController::mHoveredSlotData, but the

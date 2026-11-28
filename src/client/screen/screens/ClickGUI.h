@@ -6,6 +6,7 @@
 #include "client/localization/LocalizeString.h"
 #include "client/feature/module/Module.h"
 #include <array>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
@@ -57,6 +58,7 @@ private:
         ConfigGroup, // the global client settings
         HudGroup,    // HUD modules plus a shortcut to the HUD editor
         SettingGroup, // one MenuOptions page (brand, plate, colours, ...)
+        Profiles,     // saved config snapshots
     };
 
     struct GuiNode {
@@ -95,7 +97,37 @@ private:
     } colorPicker {};
 
     TextBox searchTextBox {};
+    TextBox profileNameBox {};
     std::vector<TextBox> pickerTextBoxes {};
+
+    struct ProfileDialog {
+        bool open = false;
+        std::wstring error;
+        std::wstring errorFor;
+    } profileDialog;
+
+    // Screen-space layout of the modal, cached from the last draw so the click
+    // handler tests exactly the rects that were painted.
+    d2d::Rect profileDialogRect {};
+    d2d::Rect profileNameRect {};
+    d2d::Rect profileCancelRect {};
+    d2d::Rect profileCreateRect {};
+    bool profileCaretFromClick = false;
+    float profileCaretClickX = 0.f;
+    // Saving happens on the render thread; clicks only record the request.
+    bool profileCreateRequested = false;
+
+    enum class ProfilePendingAction {
+        None,
+        Load,
+        Delete,
+    };
+
+    struct ProfilePending {
+        ProfilePendingAction action = ProfilePendingAction::None;
+        std::wstring name;
+        std::chrono::steady_clock::time_point at {};
+    } profilePending;
 
     ComPtr<ID2D1Bitmap1> shadowBitmap;
     ComPtr<ID2D1Bitmap1> auxiliaryBitmap;
@@ -252,9 +284,18 @@ private:
     void setLayout(std::string const& nodeId, GuiLayout layout);
 
     void renderTreeNode(D2DUtil& dc, GuiNode& node, int depth, float& y, d2d::Rect const& sidebar, float rowHeight,
-                        float indent, Vec2 const& cursorPos);
+                        float indent, Vec2 const& cursorPos,
+                        std::optional<d2d::Rect> hitClip = std::nullopt);
     void renderLayoutSelector(D2DUtil& dc, d2d::Rect const& bounds, GuiNode& node, Vec2 const& cursorPos);
     void renderItems(D2DUtil& dc, GuiNode& node, d2d::Rect const& region, Vec2 const& cursorPos);
+    void renderProfiles(D2DUtil& dc, d2d::Rect const& region, Vec2 const& cursorPos);
+    void drawProfileDialog(D2DUtil& dc);
+    void openProfileDialog();
+    void closeProfileDialog();
+    void createProfileFromDialog();
+    void loadProfile(std::wstring const& name);
+    void deleteProfile(std::wstring const& name);
+    void clearProfilePending();
     void renderConfigItems(D2DUtil& dc, std::vector<GuiItem>& items, d2d::Rect const& region, Vec2 const& cursorPos,
                            SettingGroup& group);
     void renderEmptyState(D2DUtil& dc, d2d::Rect const& region, GuiNode& node, Vec2 const& cursorPos);

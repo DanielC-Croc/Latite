@@ -73,7 +73,7 @@ using GetSelectedSlotInfoFn = SelectedSlotInfo(__fastcall*)(void*);
 
 ItemTooltip::ItemTooltip()
     : Module("itemtooltip", L"Item Tooltip", L"Shows durability and NBT tags in item tooltips.",
-             Module::GAME, Module::nokeybind) {
+             Module::GAME) {
     instance = this;
     // Vaulted modules are not listed in the ClickGUI at all.
     visible = false;
