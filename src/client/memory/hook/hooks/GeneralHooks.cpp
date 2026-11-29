@@ -395,11 +395,27 @@ void GenericHooks::hkDimensionTick(SDK::Dimension* obj) {
     WeatherEvent ev {};
     Eventing::get().dispatch(ev);
 
-    if (!ev.shouldShowWeather()) {
+    if (!ev.shouldShowWeather() && obj->weather) {
         obj->weather->data = SDK::Weather::WeatherData {};
     }
 
     DimensionHook->oFunc<decltype(&hkDimensionTick)>()(obj);
+
+    // Apply forced weather after the game's own tick so its weather cycle
+    // cannot overwrite the requested values.
+    if (ev.hasForcedWeather() && obj->weather) {
+        auto& data = obj->weather->data;
+        const float rain = ev.getForcedRain();
+        const float thunder = ev.getForcedThunder();
+
+        data.rain = rain;
+        data.rainTransitionOld = rain;
+        data.rainTransition = rain;
+        data.thunder = thunder;
+        data.thunderTransitionOld = thunder;
+        data.thunderTransition = thunder;
+        data.skyDarkness = thunder > 0.2f ? 1.f : rain > 0.2f ? 0.5f : 0.f;
+    }
 }
 
 Color* GenericHooks::hkGetFogColor(SDK::Dimension* obj, Color* out, SDK::Actor* ent, float f) {

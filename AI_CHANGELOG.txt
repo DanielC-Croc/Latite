@@ -1866,3 +1866,53 @@ run. Added "Vaulted Modules and Settings.txt" indexing every vaulted module (Cli
 Freelook, Shulker Preview, Item Tooltip) with config keys and revive steps, plus the vaulted hit
 indicator settings, and pointed the plan's VAULTED MODULES section at it. Build: run-build.bat exit 0,
 Latite.dll 4,582,400 bytes at 18:51.
+
+=== Pass 85 - Module plan replaced by a module register (2026-11-28) ===
+Deleted "Main Module Creation Plan.txt" and added "Module Ideas and Implementations.txt": one list of
+built-in modules with status tags (WORKING / NEEDS CHECK / REWORK / IDEA / VAULTED), the module systems
+(keybinds, profiles, HUD editor), an empty rework queue, the five approved-but-unbuilt modules carried
+over from the old plan, and the two approved client features. New ideas are only added after explicit
+approval. "Vaulted Modules and Settings.txt" now points at the new register for revival bookkeeping.
+
+=== Pass 86 - Latite module port register (2026-11-28) ===
+Approved 31 modules ported from the Latite reference fork. Added the Latite port queue with
+each module's REF source file, folded block outline and chunk borders into it, marked Custom
+Coordinates as an addition to Coordinates and Frame Time Display as an FPSCounter config, and
+recorded the NEXT UP order: replace vaulted Freelook and Client Time & Weather with REF's
+working Freelook, Environment Changer and Clock, then unvault. Added the Plugins market tab as
+an approved client feature; REF's tab fetches LatiteScripting/Scripts plugins.json and installs
+through PluginManager, and our fork already has that backend, so only the ClickGUI surface is
+missing. Updated "Vaulted Modules and Settings.txt" with the planned replacements. No code or
+build changes.
+
+=== Pass 87 - Freelook ported and unvaulted (2026-11-28) ===
+Replaced the vaulted Freelook implementation with the working Latite reference behavior: on enable
+(and lazily on the first camera update, for config-enabled startup) it snapshots the local player's
+rotation, forces third person, and pins the camera's view angles to that snapshot while the player
+keeps turning, so the camera orbits instead of splitting input. Removed the vaulted flag, the hidden
+GUI state and all early returns; the module now uses the shared hold-to-toggle key path with its
+existing Key. Deleted the Freelook entry from "Vaulted Modules and Settings.txt" (Shulker Preview
+and Item Tooltip renumbered), marked Freelook NEEDS CHECK in the module register, and moved NEXT UP
+on to Environment Changer. Build: out/build/run-build.bat exit 0, Latite.dll 4,582,400 bytes at 20:48.
+
+=== Pass 88 - Freelook toggle fix and CTW unvault (2026-11-28) ===
+Freelook now separates the module toggle from the hold: off ignores its Key completely, on arms the
+module and holding the Key activates the third-person orbit, and releasing restores the normal
+camera without changing the saved On/Off state. Removed shouldHoldToToggle and restored
+handlesOwnKeybind with a KeyUpdateEvent listener that only runs while enabled.
+Unvaulted Client Time & Weather without changing its settings or config keys (plate, colours,
+24-hour clock, show HUD/time/weather, Force Client, forcedHour, forcedWeather). Replaced the broken
+core with REF's hook path: GetTimeEvent forces the selected hour on the game's clock scale
+(0 = noon, 0.5 = midnight), and WeatherEvent now carries forced rain/thunder that Dimension::tick
+applies after the vanilla tick so the weather cycle cannot overwrite it. Removed the vaulted flag,
+isActive() override and visible=false. Register updated (CTW NEEDS CHECK, Environment Changer
+merged), CTW vault entry deleted, Shulker Preview and Item Tooltip renumbered. Build:
+out/build/run-build.bat exit 0, Latite.dll 4,588,032 bytes at 20:57.
+
+=== Pass 89 - CTW sky/fog colour override (2026-11-28) ===
+Ported EnvironmentChanger's fog colour override into Client Time & Weather as two new settings:
+setFogColor (Change sky colour, default off) and fogColor (Sky colour, default light blue). A new
+FogColorEvent listener writes the selected RGB into Dimension::getFogColor. The override is
+independent of Force Client, so the sky can be recoloured without changing time or weather. Existing
+CTW settings and config keys are untouched. Build: out/build/run-build.bat exit 0, Latite.dll
+4,589,568 bytes at 21:13.

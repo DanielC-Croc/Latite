@@ -5,9 +5,9 @@ later fix. Vaulting never deletes code: the class, its settings and its saved
 config stay registered, but the feature is hidden from the ClickGUI and every
 entry point returns immediately, so it never draws and never changes anything.
 
-Reviving an entry means doing its "Revive by" steps and then deleting its line
-here. Deep design notes for the modules below live in
-"Main Module Creation Plan.txt" under VAULTED MODULES.
+Reviving an entry means doing its "Revive by" steps, then deleting its line
+here and moving it into the built-in modules of "Module Ideas and
+Implementations.txt".
 
 A module is vaulted with `static constexpr bool vaulted = true;` plus
 `visible = false;` and early returns at the top of its handlers. A setting is
@@ -22,33 +22,7 @@ when the setting is registered again.
 VAULTED MODULES
 ---------------
 
-1. Client Time & Weather
-   Files: src/client/feature/module/modules/hud/ClientTimeWeather.h / .cpp
-   Config id: clienttimeweather
-   Settings: plate (Plate), plateColor (Plate colour), plateOpacity (Plate
-   opacity), textColor (Text colour), bold (Bold text), use24Hour (24-hour
-   clock), showHud (Show HUD), showTime (Show time), showWeather (Show
-   weather), force (Force Client), forcedHour (Time), forcedWeather (Weather).
-   State: the HUD never displayed reliably in game and Force Client did not
-   take effect.
-   Revive by: verifying the HUD render path and the weather source
-   (player->dimension->weather) on 1.26.65, then removing the vaulted flag, the
-   isActive() override and the visible = false line.
-
-2. Freelook
-   Files: src/client/feature/module/modules/game/Freelook.h / .cpp
-   Config id: freelook
-   Settings: none. It keeps its own hard-coded key 'V'.
-   State: mouse look on 1.26.65 does not go through
-   LocalPlayer::applyTurnDelta, and intercepting MoveInputComponent::lookDelta
-   never split the camera from the player: the camera stayed put while the head
-   turned, and after-the-fact rotation pinning jittered.
-   Revive by: finding where mouse look actually enters the input tick, taking
-   that delta before the player applies it and feeding only CameraComponent,
-   then removing the vaulted flag, the visible = false line and the skipped
-   listener registration.
-
-3. Shulker Preview
+1. Shulker Preview
    Files: src/client/feature/module/modules/game/ShulkerPreview.h / .cpp
    Config id: shulkerpreview
    Settings: counts (Show stack counts).
@@ -58,7 +32,7 @@ VAULTED MODULES
    Revive by: verifying the mHoveredSlotData layout and the collection-to-
    inventory index mapping on 1.26.65, then removing the vaulted returns.
 
-4. Item Tooltip
+2. Item Tooltip
    Files: src/client/feature/module/modules/game/ItemTooltip.h / .cpp
    Config id: itemtooltip
    Settings: durability (Show durability), tags (Show tags).

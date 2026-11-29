@@ -5,16 +5,15 @@
 // forced values when Force Client is on.
 class ClientTimeWeather : public HUDModule {
 public:
-    // Vaulted: class, settings and config stay registered, but it is hidden
-    // from the GUI and every draw path returns immediately.
-    static constexpr bool vaulted = true;
-
     ClientTimeWeather();
 
     void render(DrawUtil& ctx, bool isDefault, bool inEditor) override;
-    bool isActive() override { return false; }
 
 private:
+    void onTime(Event& ev);
+    void onWeather(Event& ev);
+    void onFogColor(Event& ev);
+
     ValueType plate = BoolValue(true);
     ValueType plateColor = ColorValue(0.f, 0.f, 0.f, 1.f);
     ValueType plateOpacity = FloatValue(0.55f);
@@ -27,8 +26,13 @@ private:
     ValueType showTime = BoolValue(true);
     ValueType showWeather = BoolValue(true);
 
-    // Force Client: display these values instead of the real ones.
+    // Force Client: display these values instead of the real ones and apply
+    // them to the game through the time/weather hooks.
     ValueType force = BoolValue(false);
     ValueType forcedHour = FloatValue(12.f);
     EnumData forcedWeather;
+
+    // Optional fog/sky colour override, independent of Force Client.
+    ValueType setFogColor = BoolValue(false);
+    ValueType fogColor = ColorValue(0.55f, 0.75f, 1.f, 1.f);
 };

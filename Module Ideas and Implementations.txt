@@ -1,0 +1,309 @@
+MODULE IDEAS AND IMPLEMENTATIONS
+================================
+The single register for every module: what exists, what works, what needs a
+rework, and what has been approved to build later. Anything module related
+belongs here.
+
+HOW TO USE THIS FILE
+--------------------
+- New ideas are only written into this file after explicit approval. Ideas that
+  were merely discussed stay in chat until the user says to add them.
+- Status tags:
+    WORKING     built and used in game, no problems reported.
+    NEEDS CHECK built, but not confirmed in game yet.
+    REWORK      works, but the user wants it changed or rebuilt later.
+    IDEA        approved to build, not started.
+    VAULTED     switched off but kept in source.
+    MERGED      folded into another module; do not build separately.
+- When a module is finished, move it from the port queue into BUILT-IN MODULES
+  and give it the right tag.
+- Vaulted modules and vaulted settings are indexed, with their config keys and
+  revive steps, in "Vaulted Modules and Settings.txt".
+- Latite reference source lives in C:\dev\LatiteREF. Keep Latite's copyright
+  and license notice on every copied file, and adapt it to our Module/Setting
+  APIs and our ClickGUI instead of bringing their UI across.
+- Build one port at a time and check it in game before starting the next.
+- Commit before starting a new module, so a bad one can be reverted on its own.
+
+
+BUILT-IN MODULES
+----------------
+Registered in ModuleManager.cpp. Every entry here and every future module gets a
+Key setting automatically, plus a ClickGUI entry and saved config.
+
+HUD
+  FPSCounter        FPS readout.                                     WORKING
+  CPSCounter        Left and right clicks per second.                WORKING
+  Coordinates       Player position.                                 WORKING
+  Ping              Current latency.                                 WORKING
+  TotemCounter      Totems of undying held and in inventory, with an
+                    icon-only option.                                WORKING
+  ArrowCounter      Arrows available, by type, icon-only option.     WORKING
+  EffectTimer       Active potion effects with remaining time and
+                    per-effect icons.                                WORKING
+  Keystrokes        WASD, jump, sneak and mouse buttons.             WORKING
+  ArmorHUD          Equipped armor with durability.                  WORKING
+  InventoryHUD      The player's inventory grid.                     WORKING
+  ComboDisplay      Consecutive hits, resets when damaged; Include
+                    mobs and Always show.                            WORKING
+  ReachDisplay      Eye-to-hitbox distance of the last hit, shown
+                    for 3 seconds.                                   WORKING
+  ItemNotifier      Toast with icon, name and amount for new items.  WORKING
+  ClientTimeWeather Local clock and weather; Force Client applies the
+                    forced time and weather to the game, with an
+                    optional sky/fog colour override.                NEEDS CHECK
+                    Unvaulted 2026-11-28; core ported from Latite.
+
+GAME
+  Zoom              Hold the key to zoom, with speed and smoothness. WORKING
+  ToggleSneak       Sneak stays on until toggled off.                WORKING
+  ToggleSprint      Sprint stays on until toggled off.               WORKING
+  Fullbright        Gamma override.                                  WORKING
+  LowHealthIndicator Full-screen vignette below a health threshold.  WORKING
+  Hitboxes          Entity boxes, Only players, eye line, looking-at
+                    line and Items. Hit indicator is vaulted.        WORKING
+  Freelook          Hold for third-person orbit; the player keeps
+                    turning underneath.                              NEEDS CHECK
+                    Camera confirmed in game; armed-toggle rework
+                    awaiting a check.
+  ItemTooltip       Durability and NBT tags in item tooltips.        VAULTED
+  ShulkerPreview    Contents of the hovered shulker box.             VAULTED
+
+
+MODULE SYSTEMS
+--------------
+  Keybinds          Every module has a bindable Key. A hold module is
+                    armed by its On/Off toggle and only activates while
+                    its Key is held.                                   WORKING
+  Config profiles   Config -> Profiles: create, name, save, load and
+                    delete configs from the GUI.                      WORKING
+  HUD editor        Click-to-position HUD modules, per-module themes
+                    and text formats.                                 WORKING
+
+
+NEXT UP: UNVAULT / PORT ORDER
+-----------------------------
+Latite already has these working on 1.26.65, so they come before every new
+module. Port one, build, check it in game, then move to the next.
+
+  1. Freelook                         DONE - NEEDS CHECK
+     Ported from REF game/Freelook.* on 2026-11-28, keeping our id
+     "freelook" and Key. The camera override is confirmed working; the
+     armed-toggle rework (off ignores the Key, on activates only while held)
+     is awaiting an in-game check.
+
+  2. Client Time & Weather            DONE - NEEDS CHECK
+     Kept our module, settings and config keys. The broken display/force
+     core was replaced with REF's GetTimeEvent/WeatherEvent path: Force
+     Client now applies the existing hour and Clear/Rain/Thunder settings
+     to the game, plus an optional sky/fog colour override. Awaiting an
+     in-game check.
+
+  3. Clock                            IDEA
+     REF: hud/Clock.h / .cpp
+     Separate real-time clock HUD; still approved, but CTW already shows the
+     local time.
+
+
+REWORK QUEUE
+------------
+Modules that work but are going to be changed, with what needs changing.
+
+  (nothing queued)
+
+
+APPROVED IDEAS, NOT BUILT YET
+-----------------------------
+Shortlisted earlier and never cancelled. Build one at a time and check it in
+game before starting the next.
+
+  1. Custom crosshair                          IDEA
+     Needs a way to hide the vanilla crosshair first.
+
+  2. Movable vanilla HUD                       IDEA
+     Chat popups and the like; needs GUI layout offsets.
+
+  3. In-game pack changer                      IDEA
+     The hardest of the three: package import and validation.
+
+  (Custom block outline and chunk borders moved to L-03 and L-06, which now
+  carry the Latite reference source.)
+
+
+LATITE PORT QUEUE (APPROVED)
+---------------------------------------
+All 31 entries below are approved. REF root:
+C:\dev\LatiteREF\src\client\feature\module\modules. Paths below are relative
+to it. Status is IDEA until the port is built and checked in game.
+
+  L-01  Auto GG                                IDEA
+        REF misc/AutoGG.*
+        Sends the server's GG message at the end of a game; verify the
+        per-server detection.
+
+  L-02  Behind You                             IDEA
+        REF game/BehindYou.*
+        Tap the Key to snap the view 180 degrees behind you (and back).
+
+  L-03  Block Overlay / Block Outline          IDEA
+        REF visual/BlockOutline.*
+        Colour and shape of the block selection outline. Replaces the older
+        approved "custom block outline" idea;
+        LevelRendererPlayer::renderOutlineSelection already exists in our SDK.
+
+  L-04  Bow Indicator                          IDEA
+        REF hud/BowIndicator.*
+        Draw/pull indicator while a bow is being charged.
+
+  L-05  Break Indicator                        IDEA
+        REF hud/BreakIndicator.*
+        Progress overlay for the block being mined.
+
+  L-06  Chunk Borders                          IDEA
+        REF visual/ChunkBorders.*
+        Lines on chunk edges, drawn through the world renderer. Replaces the
+        older approved "chunk borders" idea.
+
+  L-07  Cinematic Camera                       IDEA
+        REF game/CinematicCamera.*
+        Smooth camera movement/paths for screenshots and clips.
+
+  L-08  Clock                                  IDEA
+        REF hud/Clock.*
+        Current real time HUD; CTW already shows local time, so low priority.
+
+  L-09  Command Shortcuts                      IDEA
+        REF misc/CommandShortcuts.*
+        Bind a command to a Key and run it without opening chat.
+
+  L-10  Custom Coordinates                     IDEA
+        REF hud/CustomCoordinates.*
+        ADDITION to our Coordinates, not a new module: add biome and the
+        extra fields REF shows to the existing Coordinates settings/HUD.
+
+  L-11  Direction                              IDEA
+        REF hud/DirectionHud.*
+        Compass/direction readout.
+
+  L-12  Discord RPC                            IDEA
+        REF misc/DiscordPresence.*
+        Rich Presence with the current server/game state; check REF's Discord
+        application id and IPC dependency before porting.
+
+  L-13  Environment Changer                    MERGED
+        REF game/EnvironmentChanger.*
+        Its time, weather and fog-colour hook core now lives inside Client
+        Time & Weather; do not build a second module.
+
+  L-14  Frame Time Display                     IDEA
+        REF hud/FrameTimeDisplay.*
+        CONFIG in our FPSCounter, not a module: add a frame-time/ms readout
+        option or mode to the existing FPS module.
+
+  L-15  Freelook                               NEEDS CHECK
+        REF game/Freelook.*
+        Camera ported 2026-11-28; armed-toggle rework awaiting a check.
+
+  L-16  GUI Scale Changer                      IDEA
+        REF hud/GuiscaleChanger.*
+        Change the GUI scale, including values vanilla does not offer.
+
+  L-17  Hive Translate                         IDEA
+        REF game/HiveTranslate.*
+        Translate Hive messages into a chosen language; needs REF's Hive
+        message parsing and language setting.
+
+  L-18  Kill Notification                      IDEA
+        REF game/KillNotification.*
+        Toast/notification when you get a kill.
+
+  L-19  Movable Bossbar                        IDEA
+        REF hud/MovableBossbar.*
+        Move and scale the vanilla bossbar through the HUD editor.
+
+  L-20  Motion Blur                            IDEA
+        REF visual/MotionBlur.*
+        Screen-space motion blur; check the render-target cost.
+
+  L-21  Java Debug Info (F3)                   IDEA
+        REF misc/DebugInfo.*
+        Java-style F3 overlay (position, chunk, facing, fps, etc.).
+
+  L-22  Movable Coordinates                    IDEA
+        REF hud/MovableCoordinates.*
+        Our Coordinates is already movable via the HUD editor, so port only
+        the behaviour ours lacks before adding a duplicate module.
+
+  L-23  Movable Paperdoll                      IDEA
+        REF hud/MovablePaperdoll.*
+        Movable player paperdoll with the held item and armour.
+
+  L-24  Nickname                               IDEA
+        REF misc/Nickname.*
+        Change the local player's displayed name client-side.
+
+  L-25  Player List                            IDEA
+        REF hud/TabList.*
+        Custom tab/player list with REF's hide-modules-while-open option.
+
+  L-26  Server Display                         IDEA
+        REF hud/ServerDisplay.*
+        Server name/IP readout.
+
+  L-27  Skin Stealer                           IDEA
+        REF misc/SkinStealer.*
+        Save or copy another player's skin; verify the file-picker path on
+        1.26.65 before porting.
+
+  L-28  Speed Display                          IDEA
+        REF hud/SpeedDisplay.*
+        Current movement speed readout.
+
+  L-29  Text / Command Hotkey                  IDEA
+        REF game/TextHotkey.*
+        Send a configured chat message or command from a Key.
+
+  L-30  Third Person Nametag                   IDEA
+        REF game/ThirdPersonNametag.*
+        Show the nametag in third person.
+
+  L-31  WAILA                                  IDEA
+        REF hud/WAILA.*
+        "What am I looking at" overlay for the block/entity under the
+        crosshair.
+
+
+CLIENT FEATURES (NOT MODULES), APPROVED EARLIER
+-----------------------------------------------
+  1. Per-server profiles                       IDEA
+     Remember which config belongs to which server or Realm and switch on
+     join, with a toast. Module data already has blockedOnServer.
+
+  2. Command palette (Ctrl+K)                  IDEA
+     Fuzzy jump to any module or setting from anywhere. The node tree and the
+     settings renderer already exist.
+
+  3. Plugins tab (community market)            IDEA
+     REF's ClickGUI "Plugins" tab is a market browser, not a folder viewer.
+     Opening/rebuilding it calls PluginManager::fetchPluginsFromMarket(),
+     which GETs
+     https://raw.githubusercontent.com/LatiteScripting/Scripts/master/Plugins/plugins.json
+     then each plugin's plugin.json for name/author/version/description.
+     Install calls PluginManager::installScript(id), which downloads the
+     plugin's files into the Plugins folder; Installed is
+     PluginManager::isPluginInstalled(id).
+     Our fork already carries fetchPluginsFromMarket(), installScript() and
+     isPluginInstalled() in src/client/script/PluginManager.*, and the
+     LatiteScripting repository is the same one our .plugin command uses.
+     Only the ClickGUI surface is missing: add a Plugins node/tab beside
+     Modules -> Scripts that lists name/author/description, shows Install or
+     Installed, calls installScript on click and refreshes the list. No new
+     downloader or endpoint is needed.
+
+
+VAULTED
+-------
+Client Time & Weather has been unvaulted and its core ported; it is now in
+HUD above, awaiting an in-game check. Freelook is unvaulted and in GAME
+above. Shulker Preview, Item Tooltip and the Hitboxes hit indicator have no
+scheduled work and remain indexed in "Vaulted Modules and Settings.txt".
