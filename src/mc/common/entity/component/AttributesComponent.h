@@ -17,10 +17,35 @@ namespace SDK {
 
     public:
         AttributeInstance* getInstance(unsigned int id) {
-            if (this->ids.size() != this->instances.size()) return nullptr;
+            // 1.26.6x stores the map as a brstd::flat_map with a key vector at
+            // +0x00 and a value vector at +0x18. AttributeInstance has no
+            // stable sizeof here, so indexing std::vector<AttributeInstance>
+            // either fails the size check or lands on the wrong element. Walk
+            // the vectors' raw pointers and derive the real stride instead.
+            struct RawVector {
+                uintptr_t begin;
+                uintptr_t end;
+                uintptr_t capacity;
+            };
 
-            for (size_t i = 0; i < this->ids.size(); i++) {
-                if (this->ids[i] == id) return &this->instances[i];
+            const auto& rawIds = *reinterpret_cast<const RawVector*>(&ids);
+            const auto& rawInstances = *reinterpret_cast<const RawVector*>(&instances);
+            if (!rawIds.begin || !rawInstances.begin || rawIds.end <= rawIds.begin) return nullptr;
+
+            const auto count = (rawIds.end - rawIds.begin) / sizeof(uint32_t);
+            if (count == 0 || count > 256 || rawInstances.end <= rawInstances.begin) return nullptr;
+
+            const auto stride = (rawInstances.end - rawInstances.begin) / count;
+            // AttributeInstance is at least as large as its value field at
+            // +0x7C; a smaller stride would mean the vector layout changed
+            // again and indexing it would be unsafe.
+            if (stride < 0x80 || stride > 0x400) return nullptr;
+
+            const auto* idsPtr = reinterpret_cast<const uint32_t*>(rawIds.begin);
+            for (size_t i = 0; i < count; i++) {
+                if (idsPtr[i] == id) {
+                    return reinterpret_cast<AttributeInstance*>(rawInstances.begin + i * stride);
+                }
             }
 
             return nullptr;

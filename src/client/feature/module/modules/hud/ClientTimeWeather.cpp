@@ -3,7 +3,6 @@
 #include "client/Latite.h"
 #include "client/event/events/FogColorEvent.h"
 #include "client/event/events/GetTimeEvent.h"
-#include "client/event/events/WeatherEvent.h"
 #include "mc/common/client/game/ClientInstance.h"
 #include "mc/common/world/level/Dimension.h"
 #include "mc/common/world/Weather.h"
@@ -90,16 +89,11 @@ ClientTimeWeather::ClientTimeWeather()
     // Force Client group. Forcing always shows its own values, even when the
     // normal HUD is hidden.
     addSetting("force", L"Force Client",
-               L"Show and apply the forced time and weather below instead of the real ones.", force);
+               L"Show and apply the forced time below instead of the real time.", force);
     Setting::Condition forceCondition("force");
 
     addSliderSetting("forcedHour", L"Time", L"Hour of the day to force (0-23).", forcedHour, FloatValue(0.f),
                      FloatValue(23.f), FloatValue(1.f), forceCondition);
-
-    forcedWeather.addEntry({ 0, L"Clear" });
-    forcedWeather.addEntry({ 1, L"Rain" });
-    forcedWeather.addEntry({ 2, L"Thunder" });
-    addEnumSetting("forcedWeather", L"Weather", L"Weather to force.", forcedWeather, forceCondition);
 
     // Sky colour override. This is independent of Force Client so the sky can
     // be recoloured without changing the time or weather.
@@ -110,7 +104,6 @@ ClientTimeWeather::ClientTimeWeather()
     addSyncThemeSetting();
 
     listen<GetTimeEvent>((EventListenerFunc)&ClientTimeWeather::onTime);
-    listen<WeatherEvent>((EventListenerFunc)&ClientTimeWeather::onWeather);
     listen<FogColorEvent>((EventListenerFunc)&ClientTimeWeather::onFogColor);
 }
 
@@ -120,24 +113,6 @@ void ClientTimeWeather::onTime(Event& evGeneric) {
     auto& ev = reinterpret_cast<GetTimeEvent&>(evGeneric);
     const float hour = std::clamp(static_cast<float>(std::get<FloatValue>(forcedHour)), 0.f, 23.f);
     ev.setTime(gameTimeFromHour(hour));
-}
-
-void ClientTimeWeather::onWeather(Event& evGeneric) {
-    if (!std::get<BoolValue>(force)) return;
-
-    auto& ev = reinterpret_cast<WeatherEvent&>(evGeneric);
-
-    switch (forcedWeather.getSelectedKey()) {
-    case 2: // Thunder
-        ev.setForcedWeather(1.f, 1.f);
-        break;
-    case 1: // Rain
-        ev.setForcedWeather(1.f, 0.f);
-        break;
-    default: // Clear
-        ev.setForcedWeather(0.f, 0.f);
-        break;
-    }
 }
 
 void ClientTimeWeather::onFogColor(Event& evGeneric) {
@@ -168,7 +143,7 @@ void ClientTimeWeather::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
                                         std::get<FloatValue>(forcedHour)))),
                                     0, 23);
         time = formatClock(hour, 0, use24Hour);
-        weather = forcedWeather.getSelectedName();
+        if (std::get<BoolValue>(showWeather)) weather = currentWeather();
     } else {
         if (std::get<BoolValue>(showTime)) time = currentClock(use24Hour);
         if (std::get<BoolValue>(showWeather)) weather = currentWeather();

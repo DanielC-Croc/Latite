@@ -1916,3 +1916,963 @@ FogColorEvent listener writes the selected RGB into Dimension::getFogColor. The 
 independent of Force Client, so the sky can be recoloured without changing time or weather. Existing
 CTW settings and config keys are untouched. Build: out/build/run-build.bat exit 0, Latite.dll
 4,589,568 bytes at 21:13.
+
+=== Pass 90 - Plugins market page (2026-11-28) ===
+Added a top-level Plugins node to the ClickGUI tree. It loads the market once through
+fetchPluginsFromMarket, caches name/author/version/description, filters with the existing search box, and
+offers Refresh plus Install/Installed buttons backed by installScript/isPluginInstalled. Install results
+are pushed to notifications, with the .plugin load <id> hint needed to start a freshly installed plugin. Register feature #3 is now NEEDS CHECK. Build: out/build/run-build.bat exit
+0, Latite.dll 4,619,264 bytes at 21:17.
+
+=== Pass 91 - Command Shortcuts module (2026-11-28) ===
+Added Command Shortcuts under Modules -> Game. The module is armed by its On/Off toggle and shows a repeatable row editor: each row has a Command text box, a Key button, + and X. + appends a row (up to 16), X removes one and shifts the rest up, and right-clicking a Key clears it. Each row's key runs its own command without opening chat: a client-prefix line goes through CommandManager, a /line is sent as a CommandRequestPacket, and plain text goes to chat. Auto-repeat is ignored, keys are inert while chat or a menu is open, and the old single command/key settings migrate into the first row. Vanilla abbreviations were removed because they did not work. Build: out/build/run-build.bat exit 0, Latite.dll 4,639,744 bytes at 23:51. Not verified: in-game key execution, typing/add/delete/key capture in the row editor, and row layout.
+
+=== Pass 92 - Third Person Nametag module (2026-11-29) ===
+Added Third Person Nametag under Modules -> Game by porting REF's working patch: enabling the module
+replaces the game's two-byte short jump that skips the local player's nametag with NOPs, and disabling
+restores the saved bytes, so the patch never outlives the module. The address comes from the existing
+Signatures::Misc::thirdPersonNametag signature; a byte check refuses to patch anything that is not the
+expected jump, and the destructor restores the bytes if the client is torn down while enabled. Build:
+out/build/run-build.bat exit 0, Latite.dll 4,642,816 bytes at 00:15. Not verified: in-game third-person
+nametag visibility.
+
+=== Pass 93 - Behind You module (2026-11-29) ===
+Added Behind You under Modules -> Game, ported from REF game/BehindYou.*: holding the module's Key
+(the default is G) switches the game's perspective to the one chosen in the new Perspective setting
+(Third Person Front by default, plus Third Person Back and First Person), and releasing restores the
+player's own view. The Key is handled as a hold instead of a module toggle, keys are inert while a
+menu is open, and the view override only applies while the game is running. Build:
+out/build/run-build.bat exit 0, Latite.dll 4,647,936 bytes at 00:19. Not verified: in-game hold
+behaviour and the three perspective choices.
+
+=== Pass 94 - Block Overlay module (2026-11-29) ===
+Added Block Overlay under Modules -> Game by porting REF visual/BlockOutline.*: OutlineSelectionEvent
+is cancelled unless Vanilla Outline is on, then a custom outline is drawn from the hit block's box.
+Outline colour includes alpha, and the new Thickness slider draws each of the 12 edges as a square
+tube in world units instead of a fixed 1px line. Overlay fills all six faces or only the selected
+face, with its own colour/alpha, and Render Through / Transparent choose the material. Build:
+out/build/run-build.bat exit 0, Latite.dll 4,666,368 bytes at 00:24. Not verified: in-game outline
+thickness/colour and overlay rendering.
+
+=== Pass 95 - Block Overlay opacity fix (2026-11-29) ===
+The overlay colour picker's opacity did nothing because selection_overlay samples its own fixed-alpha
+texture and ignores vertex colour, while MCDrawUtil3D reset shaderColor to opaque white before every
+draw. Block Overlay now uses the name_tag_depth_tested_with_backface material (current colour,
+blended, depth tested) and writes the picked RGBA into shaderColor before each flush, so 0 alpha is
+fully invisible. Quads are emitted single-sided so alpha is not applied twice, overlay faces are
+offset 0.001 blocks outward to avoid z-fighting, and the outline uses one camera-facing ribbon per
+edge. Removed the Transparent setting; Render Through remains. Build: out/build/run-build.bat exit
+0, Latite.dll 4,664,320 bytes at 00:35. Not verified: in-game opacity at 0, 0.5 and 1, and outline
+colour/thickness.
+
+=== Pass 96 - Modules -> Development category; vault removed (2026-11-29) ===
+User: new modules should live in a Development subcategory, every module should be unvaulted, and
+the vault list should be deleted. Added Module::DEVELOPMENT and a Modules -> Development node
+between Game and HUD. Client Time & Weather, Freelook, Hitboxes, Item Tooltip and Shulker Preview
+now use it; HUD Elements excludes Development so that page stays known-good. Unvaulted Item Tooltip
+and Shulker Preview (removed the vaulted flags, visible=false and every early return) and Hitboxes'
+hit indicator (removed hitIndicatorVaulted, restored Hit indicator / Hit indicator colour /
+Hit distance settings, and gated target selection on the Hit indicator toggle). Deleted "Vaulted
+Modules and Settings.txt". Build: out/build/run-build.bat exit 0, Latite.dll 4,689,920 bytes at
+09:42. Not verified: the Development page listing, Item Tooltip and Shulker Preview rendering, and
+the hit indicator lighting up.
+
+=== Pass 97 - Chunk Borders; Client Time & Weather cleanup (2026-11-29) ===
+Moved Freelook back to Modules -> Game and Client Time & Weather back to HUD after the user
+confirmed both. Removed weather forcing from Client Time & Weather: deleted the Force Client weather
+enum and WeatherEvent override, so Force Client now only forces the hour and the HUD keeps showing
+live weather. Added Chunk Borders to Modules -> Development from REF visual/ChunkBorders: draws
+vertical boundaries for the 3x3 chunks around the player from Y -64 to 320, plus an optional
+2-block wall grid on the current chunk, with Render Through and Color settings. Build:
+out/build/run-build.bat exit 0, Latite.dll 4,696,064 bytes at 09:53. Not verified: Chunk Borders
+in game.
+
+=== Pass 98 - Block Outline/Overlay shape toggle; Chunk Borders promoted (2026-11-29) ===
+Renamed Block Overlay to Block Outline/Overlay in en_US. Added Conform to block shape (default
+on), which calls the block type's getOutline through vtable slot 8 to get the real vanilla
+selection shape (signs, slabs, fences) for both the outline and the overlay; it falls back to the
+full block if the call fails. OutlineSelectionEvent now carries the Block and BlockSource from the
+hook. Moved Chunk Borders from Development to Game after the user confirmed it works. Build:
+out/build/run-build.bat exit 0, Latite.dll 4,697,600 bytes at 10:02. Not verified: the Conform
+toggle in game.
+
+=== Pass 99 - Hitboxes hit indicator fix and interpolation (2026-11-29) ===
+Fixed SDK::HitResult: its second field is mRayDir, not the hit point, so the entity pick test
+was comparing the ray direction to world-space boxes and could never match. The field is now
+named rayDir and the indicator uses hitPos (mPos) for both the entity pick test and block
+occlusion. Aim starts at LevelRendererPlayer::getOrigin(), uses the view-matrix forward vector
+when it agrees with the local player's look direction, and falls back to the look direction
+otherwise. Boxes are interpolated with Timer::alpha so moving entities no longer step once per
+tick. Build: out/build/run-build.bat exit 0, Latite.dll 4,698,624 bytes at 10:17. Not verified:
+the hit indicator in game.
+
+=== Pass 100 - Hitboxes promoted to Game (2026-11-29) ===
+User confirmed the hit indicator works in game. Hitboxes now registers under Modules -> Game instead of
+Modules -> Development; the module id, settings and saved config are unchanged. Register and
+Development footer updated. Build: out/build/run-build.bat exit 0, Latite.dll 4,698,112 bytes at
+10:19.
+
+=== Pass 101 - Bow Indicator ported (2026-11-29) ===
+Ported REF hud/BowIndicator as a HUD module in Modules -> Development. Text mode shows the charge
+percentage with the usual plate/colour/bold/Text Output settings; Visual indicator draws a bar with
+Color, Background color, Horizontal, Hide when charged, Length, Width, Radius and Padding. Charge is
+read from the main-hand bow/crossbow/trident through the game use-duration ticks; the crossbow uses
+its own max use duration so Quick Charge is included. Editor previews the bar at half charge.
+New files: modules/hud/BowIndicator.{h,cpp}; registered in ModuleManager after ArrowCounter; L-04 and
+the register updated. Build: out/build/run-build.bat exit 0, Latite.dll 4,711,936 bytes at 10:37.
+
+=== Pass 102 - HUD centre defaults, Bow Indicator full charge colour, promotion (2026-11-29) ===
+User: Bow Indicator works; default HUD elements to the centre of the screen and give the bow indicator a
+full-charge colour shared by text and bar. Then do Shulker Preview.
+
+Changed
+    src/client/feature/module/HUDModule.h / .cpp
+        - storedPos now defaults to 0.5/0.5 instead of 0/0. A module loaded at 0.5/0.5 (new default) or
+          0/0 (the old top-left default already saved in existing configs) is marked centrePending.
+        - applyPendingCenter() waits until the module has a real size, then shifts it by half its width
+          and height so the element itself sits in the middle, clamped to the screen.
+    src/client/screen/screens/HUDEditor.cpp
+        - renderModule() calls applyPendingCenter() after rendering, before storePos().
+    src/client/feature/module/modules/hud/BowIndicator.*
+        - New Full charge color setting, used by both modes: the bar fill and the percentage text switch
+          to it at 100 percent charge.
+        - Category changed from DEVELOPMENT to HUD (confirmed in game).
+    Module Ideas and Implementations.txt
+        - Bow Indicator moved to the HUD list as WORKING; L-04 updated; Development no longer lists it.
+
+Build: out/build/run-build.bat exit 0, Latite.dll 4,713,984 bytes at 10:48.
+
+=== Pass 103 - Shulker Preview hardening (2026-11-29) ===
+    src/client/feature/module/modules/game/ShulkerPreview.cpp
+        - isShulker() now reads the short Item id (the field ArrowCounter already uses) and falls back
+          to namespacedId, both lowercased and suffix-matched against "shulker_box", so dyed boxes are
+          recognised even when namespacedId is not populated.
+        - Hover source is unchanged (ContainerScreenController mHoveredSlotData landmark). Still
+          unverified in game; needs an inventory hover test before it can leave Development.
+
+Build: same run, exit 0.
+
+=== Pass 104 - Shulker Preview fixes and debug readout (2026-11-29) ===
+User: try everything suggested for the shulker preview failure.
+
+    src/client/feature/module/modules/game/ShulkerPreview.cpp
+        - shortItemName() had a broken conversion (c - 'A' + 'a' added 32 to lowercase letters, producing
+          junk bytes); removed it, only the uppercasing pass remains.
+        - findHoveredRecord() now rejects an empty hovered SlotData record and requires its collection to
+          look like hotbar/inventory, so an all-zero region or another record cannot satisfy the landmark.
+        - hoveredSlotStack() retries the landmark scan after a failure instead of caching npos forever;
+          offsetController is only stored once the scan succeeds.
+        - onRenderLayer() only remembers the controller of a container screen (root control name filter);
+          HUD/chat/toast layers no longer overwrite it. controllerSeenAt lets the overlay ignore a
+          controller from a screen that has closed.
+        - valueForKey() checks the character before the key so "Name" cannot match inside "CustomName".
+        - readContents() records the NBT text length for diagnostics.
+        - New Debug info setting draws the hover stages top-left while a container is open: screen name,
+          controller live/stale, record found/not found, collection and index and mapped slot, item id,
+          NBT size and item count, and the empty reason. It also prints unsupported collections.
+    Module Ideas and Implementations.txt
+        - Shulker Preview entry notes the debug setting and the player-inventory limitation.
+
+Build: out/build/run-build.bat exit 0, Latite.dll 4,720,640 bytes at 11:20.
+Not verified: any in-game behaviour; the debug readout is there to identify the failing stage.
+
+=== Pass 105 - Shulker Preview: ScreenView controller offset fixed (2026-11-29) ===
+User debug readout: screen inventory_screen, controller live, record not found. The screen name proved
+visualTree was right, so the controller pointer had to be wrong.
+
+Cause
+    src/mc/common/client/gui/ScreenView.h read screenController at 0x38. In 1.26.65 0x38 is
+    mPointerButtonIds (std::array<uint,2>); the controller is a std::shared_ptr whose stored object
+    pointer is at 0x40, with mVisualTree at 0x50. The module was scanning the two mouse-button ids as
+    if they were a ContainerScreenController, so no SlotData landmark could ever match.
+
+Changed
+    src/mc/common/client/gui/ScreenView.h
+        - screenController moved to 0x40 with a comment. ItemTooltip reads the same field, so its
+          container selected-slot path benefits too.
+    src/client/feature/module/modules/game/ShulkerPreview.cpp
+        - inventory collection index mapping is now always 9 + index (the UI numbers the 27 main
+          slots 0-26; the container holds them at 9-35). index >= 9 no longer leaks through.
+        - validSlotRecord accepts any printable collection name up to 40 characters instead of a
+          strict identifier charset, so a decorated name cannot reject the landmark.
+
+Build: out/build/run-build.bat exit 0, Latite.dll 4,720,640 bytes at 11:28.
+Not verified in game.
+
+=== Pass 106 - Fix crash when opening a container (2026-11-29) ===
+Pass 105 gave ShulkerPreview a real ContainerScreenController pointer for the first time. Code that had
+only ever been called with a bogus pointer (0x100000000 from mPointerButtonIds) started running for
+real, and two of those paths could fault.
+
+Cause 1 - ItemTooltip called an unverified virtual
+    selectedSlotStack() read vtable[59] and called it as _getSelectedSlotInfo(controller), returning a
+    16-byte {slot, index} record. The real virtual is almost certainly a by-value SlotData return
+    (hidden return buffer), so the callee wrote through RCX/RDX that our caller never supplied. That
+    corrupts memory and crashes on the first container frame. This path only became reachable now that
+    the controller pointer is valid.
+
+Cause 2 - std::string copied out of unvalidated memory
+    ShulkerPreview validated the collection data pointer only when size > 15, assuming SSO for short
+    strings. A candidate record with a small size and a garbage heap pointer could then be copied by
+    lower()/std::string's copy constructor and faulted. The scan also had no exception backstop.
+
+Changed
+    src/client/feature/module/modules/game/ItemTooltip.cpp
+        - selectedSlotStack() no longer calls into the controller. It returns nullptr so the module
+          falls back to the rendered-icon hit test and the hover name. The comment records why.
+    src/client/feature/module/modules/game/ShulkerPreview.cpp/.h
+        - validSlotRecord checks collection.data() for every non-empty string, not only heap ones.
+        - the hovered record is compared through std::string_view with a new containsNoCase helper, so
+          no std::string is constructed from game memory during the scan.
+        - findHoveredRecord wraps the scan in __try/__except and returns "not found" on a fault.
+        - hoveredSlotStackSafe() wraps hoveredSlotStack() the same way; the overlay calls it.
+        - collection size limit raised to 40 in hoveredSlotStack to match the landmark check.
+
+Build: out/build/run-build.bat exit 0, Latite.dll 4,718,592 bytes at 11:31.
+Not verified in game.
+
+=== Pass 107 - Shulker Preview: hover works, NBT contents missing (2026-11-29) ===
+User debug: screen inventory_screen, controller live, slot hotbar_items[0] -> 0,
+item undyed_shulker_box, nbt 9 bytes / 0 items / no items. Hover resolution is now correct end to
+end; only the contents read fails.
+
+Verified the read path against LaminaPeek (MIT, LeviLamina client mod, 1.26.51):
+    - contents are ItemStackBase::mUserData under the root key "Items";
+    - LeviLamina's ItemStackBase puts WeakPtr<Item> first, so std::unique_ptr<CompoundTag>
+      mUserData is at 0x10, matching our SDK's `tag` field;
+    - the entry compounds use Name/Count/Slot, which our parser already reads.
+So the offset and key are right and the 9-byte result is the actual tag on that item.
+
+Changed
+    src/client/feature/module/modules/game/ShulkerPreview.cpp/.h
+        - keeps the raw SNBT from the last read (lastNbt) and draws an "nbt raw: ..." debug
+          line, capped at 110 characters with non-printables replaced by '?'. This shows
+          whether the item carries {Items:[]}, nothing at all, or contents under a key the
+          parser does not expect.
+    Module Ideas and Implementations.txt
+        - "Unmute chat keybind" corrected to "Mute chat keybind" (user meant mute).
+
+Build: out/build/run-build.bat exit 0, Latite.dll 4,719,616 bytes at 12:03.
+Not verified in game.
+
+=== Pass 108 - Shulker Preview: toString vtable slot resolved at runtime (2026-11-29) ===
+User reported that the vanilla tooltip DOES list the shulker contents for the same box, but our read
+returns "nbt raw: 1 entries" (9 bytes). "1 entries" is not SNBT, so slot 5 is not toString in 1.26.65.
+
+Why the slot differs
+    The client headers we have list Tag as: ~Tag, deleteChildren, write, load, toString, getId, equals,
+    print x2, copy, hash. The client build of ItemStackBase already drops the server-only
+    operator bool virtual, so Tag may likewise drop a virtual in the client build, shifting every slot
+    after it by one. The garbage string then comes from an uninitialised return buffer, not from the
+    tag. That also means slot 5 was never reliably readTag's call.
+
+Fix
+    Instead of hard-coding the slot, the module now identifies the real getId:
+      - CompoundTag::getId returns Tag::Type::Compound (0xA), which compiles to "mov al,0Ah; ret"
+        (or "mov eax,0Ah; ret"); one MSVC jump thunk (E9 rel32) is followed;
+      - the tagged vtable is scanned for that constant, and the slot that returns 0xA when called is
+        taken as getId;
+      - toString is the slot immediately before getId in the Tag vtable, and is called with the
+        correct by-value return convention (sret pointer first, this second);
+      - if no getId is found, the old typed call is kept as a fallback.
+    The panel now also prints "tag slots: id N, string M" so the resolved layout is visible.
+
+Expected after this build: "tag slots: id 5, string 4" and "nbt raw: {Items:[...]}".
+
+Build: out/build/run-build.bat exit 0, Latite.dll 4,721,152 bytes at 12:10.
+Not verified in game.
+
+=== Pass 109 - Shulker Preview: crash fixed, tag now identified structurally (2026-11-29) ===
+User hovered the shulker, saw "bad collection" and the game crashed.
+
+Cause
+    Pass 108 trusted the first vtable slot whose code looked like "mov al,0Ah; ret" and then called
+    the slot before it as toString. That is only safe if the object really is a CompoundTag. In
+    1.26.65 the object at mUserData (0x10) returns the string "1 entries" from its slot 5, which SNBT
+    never does, so it is not a compound tag there; the probe found an unrelated constant-returning
+    function and the following call entered a foreign function. Hence the instant crash.
+
+Changed
+    src/client/feature/module/modules/game/ShulkerPreview.cpp/.h
+        - No virtual is called until the object proves it is a compound tag:
+          CompoundTag puts an MSVC std::map at +0x8 (vtable first). The code reads _Myhead and
+          _Mysize, walks the red-black tree read-only, reads node keys at node+0x20 and requires a
+          key named "Items" before trusting anything.
+        - The field may have moved in 1.26.65, so pointers at 0x10, 0x18 and 0x20 are tried and the
+          first that holds an "Items" map wins; the offset is reported.
+        - toString is then resolved via the getId constant and called through a raw sret call wrapped
+          in __try/__except, so a bad call cannot take the game down.
+        - readContents no longer dereferences stack->tag at all.
+        - New debug lines: "tag: offset N, id slot N, string slot N" and, when nothing matches,
+          "tag probe: 16: ... | 24: ... | 32: ..." describing each candidate (null / unreadable /
+          map '<first key>' xN / not a map).
+
+Build: out/build/run-build.bat exit 0, Latite.dll 4,725,248 bytes at 12:20.
+Not verified in game.
+
+=== Pass 110 - Speed Display port and frame time config (2026-11-29) ===
+Shulker Preview is parked in Development with its current state; moved on to two easy wins.
+
+Speed Display (new HUD module, Development)
+    Ported from REF hud/SpeedDisplay.cpp (38 lines) on 2026-11-29.
+    - speed is pos.distance(posOld) * 20, using the actor fields our SDK already reads;
+    - Include vertical speed drops Y from the old position (off = horizontal only);
+    - Decimals slider 0-3, default 2;
+    - Text Output pattern, default "{speed} m/s";
+    - standard plate/colour/bold settings and theme sync like the other HUD modules.
+    Registered in ModuleManager after Coordinates.
+
+Frame time config (FPSCounter, not a module)
+    - {ms} is now a Text Output variable, formatted to one decimal from
+      Timings::getFrameTime() (which is already milliseconds);
+    - new Show frame time toggle appends "(x.x ms)" to the output;
+    - sits under Advanced config with the existing update-speed and Text Output settings.
+
+Docs
+    Module Ideas register: Speed Display added to Development, L-28 moved to NEEDS CHECK,
+    L-14 moved to NEEDS CHECK with what was built.
+
+Build: out/build/run-build.bat exit 0, Latite.dll 4,776,448 bytes at 12:25.
+Not verified in game.
+
+=== Pass 111 - FPS Counter: frame time averaged over the update interval (2026-11-29) ===
+User feedback: the frame time blurred between 6-8 ms on a 144 Hz screen because it was read every frame.
+
+Changed
+    src/client/feature/module/modules/hud/FPSCounter.cpp/.h
+        - frame time is accumulated each frame and averaged when the counter refreshes, so {ms} and
+          the Show frame time suffix update once per Update speed interval (default 1 s) and show a
+          steady average instead of per-frame jitter;
+        - the average resets together with the FPS sample, and on enable the first value comes from
+          Timings so it does not read 0.0 for a whole interval.
+
+Build: out/build/run-build.bat exit 0, Latite.dll unchanged size check below.
+Not verified in game (user-reported issue, fix pending their check).
+
+=== Pass 112 - FPS Counter: Text Output promoted out of Advanced (2026-11-29) ===
+User request: Text Output should be a regular setting like every other module, not hidden under Advanced.
+
+Changed
+    src/client/feature/module/modules/hud/FPSCounter.cpp
+        - Text Output now sits after Bold with no condition, so it is always visible;
+        - Advanced config now only gates Update speed and Show frame time;
+        - {ms} is described as the average frame time.
+
+Build: out/build/run-build.bat exit 0, Latite.dll 4,776,448 bytes at 12:30.
+Not verified in game.
+
+=== Pass 113 - Speed Display promoted, Server Display ported (2026-11-29) ===
+User confirmed Speed Display in game, so it moved out of Development.
+
+Speed Display
+    - module category changed from DEVELOPMENT to HUD; ids, settings and saved config keys unchanged;
+    - register entry moved to the HUD table and L-28 marked WORKING.
+
+Server Display (new HUD module, Development)
+    Ported from REF hud/ServerDisplay.cpp (34 lines) on 2026-11-29.
+    - address comes from RemoteConnectorComposite::getConnectionInfo(), preferring unresolvedUrl over
+      hostIpAddress exactly like REF;
+    - Show port: Hide default port (only when port != 19132), Always show port, Never show port;
+    - Prefer server name uses thirdPartyServerInfo.creatorName when the server provides one;
+    - Text Output supports {server}, {address} and {port}, default "{server}";
+    - "none" is shown when not connected;
+    - standard plate/colour/bold settings and theme sync.
+    Registered in ModuleManager after Speed Display.
+
+Docs
+    Register: Speed Display -> WORKING in HUD; Server Display added to Development and L-26 moved to
+    NEEDS CHECK with what was built.
+
+Build: out/build/run-build.bat exit 0, Latite.dll 4,788,736 bytes at 12:33.
+Not verified in game.
+
+=== Pass 114 - Server Display promoted (2026-11-29) ===
+User confirmed Server Display in game, so it moved out of Development.
+
+Server Display
+    - module category changed from DEVELOPMENT to HUD; ids, settings and saved config keys unchanged;
+    - register entry moved to the HUD table and L-26 marked WORKING.
+
+=== Pass 115 - Arrow Cycler (new module, 2026-11-29) ===
+User idea: a keybind that cycles the arrow stacks of the inventory so the crossbow loads a
+different arrow type.
+
+What the game allows
+    - the crossbow loads the first arrow stack the inventory scan reaches, so changing which
+      stack sits first changes the loaded type;
+    - the client cannot just rewrite its inventory: the server owns it. The only path that is
+      known to work in this fork is the open container screen's take/place handler, the same
+      one a click uses (client prediction + ItemStackRequest validation). Flarial's open-source
+      ContainerScreenController::swap does the same three-step take/place sequence.
+
+ArrowCycler (module id "arrowcycler", Development, default key V)
+    - captures the open container screen's controller from RenderLayerEvent, with the same
+      screen-name gate and a 250 ms freshness window the other container modules use;
+    - collects every stack whose item id contains "arrow" across inventory slots 0..35
+      (hotbar 0..8, main inventory 9..35);
+    - left-rotates them with pairwise swaps: take slot A, place on B (the game swaps the carried
+      stack with the one there), place back on A; slot A now holds B's stack;
+    - slot -> collection mapping is hotbar_items 0..8 and inventory_items 0..8 (inventory
+      slots 9..35), the collections the inventory screen addresses;
+    - each take/place call is SEH-guarded; a failed swap aborts the rest of the rotation;
+    - the arrow count before and after the cycle is compared and logged if it changed, which is
+      what a held cursor or a refused request would do;
+    - handlesOwnKeybind() is true, so the module key cycles arrows instead of toggling the module.
+
+Limitations
+    - the key only works while the inventory (or another container screen) is open; with no
+      screen there is no controller to send the request through, and a local-only setItem would
+      desync. Background swapping is not implemented;
+    - the take/place vtable index is the existing SDK::ContainerScreenController wrapper
+      (vtable 59), now called only with a live container screen;
+    - not verified in game.
+
+Docs
+    Register: ArrowCycler added to Development; Development paragraph mentions it.
+
+Build: out/build/run-build.bat exit 0, Latite.dll 4,795,904 bytes at 12:46.
+
+=== Pass 116 - Arrow Cycler build fix after the manual rewrite (2026-11-29) ===
+The manual rewrite wrote the inventory directly with Inventory::setItem and copies of ItemStack,
+which does not compile: ItemStack has owning members so its copy constructor and assignment are
+deleted, setItem is private in the SDK header, and __try cannot appear in a function that needs
+object unwinding.
+
+    - Inventory gained a public setItemAt(slot, stack) door onto the private setItem virtual;
+    - ArrowCycler no longer copies stacks at all: it parks a stack in an empty inventory slot and
+      moves stacks slot to slot with setItemAt(temp, first), (first, second), (second, temp) and an
+      empty ItemStack written back into temp, so the game does the deep copies;
+    - the SEH-guarded helper builds no objects inside __try (a bool and a reference only);
+    - cycle aborts with a warning when the inventory has no empty slot to swap through;
+    - unused container-screen capture removed from the module again.
+
+Build: out/build/run-build.bat exit 0, Latite.dll 4,795,392 bytes at 13:00.
+
+=== Pass 117 - Arrow Cycler marked NOT WORKING; Clock added (2026-11-29) ===
+Arrow Cycler is marked with a starred, bold NOT WORKING tag in the register and
+listed as REWORK OR SCRAP, with the three paths already tried: client-side
+setItem writes, the open container screen's take/place handler, and hand-built
+Item Stack Request packets (0x93) through PacketSender using the ItemMove.h
+layout read from 26.65 dumps. None of them moved a stack in game. ItemMove.h
+stays in modules/game as the packet-layout reference but is not a module and is
+not compiled by anything.
+
+Clock (L-08) added as a HUD module in modules/hud/Clock.*: local time from the
+operating system clock, 24-hour toggle, Show seconds, plate/text/bold settings
+and a Text Output pattern with {time}. Registered in ModuleManager after
+Coordinates. Not rebuilt, per the batch-testing workflow; it builds with the
+next run of out/build/run-build.bat.
+
+=== Pass 118 - Batch of Development modules; Clock skipped (2026-11-29) ===
+Clock was removed again: Client Time and Weather already shows the local time, so
+L-08 and the idea entry are marked MERGED. The module files and the
+ModuleManager registration are gone.
+
+Added, all registered in ModuleManager and all Module::DEVELOPMENT:
+
+    - PitchDisplay  HUD readout of the camera pitch ({pitch}, 0-3 decimals);
+    - Memory        process working set from K32GetProcessMemoryInfo resolved
+                    with GetProcAddress plus GlobalMemoryStatusEx for the
+                    system, variables {process}, {used}, {total}, {percent};
+    - EntityCounter count from Level::getRuntimeActorList, {count}, optional
+                    Players only;
+    - ItemCounter   render-overlay labels above item entities using
+                    WorldToScreen, {count} within Range, single items optional;
+    - TntTimer      render-overlay fuse countdown above actors whose type name
+                    or localization key mentions tnt, using Fuse ticks (80)
+                    minus Actor::ticksExisted, {time} in seconds.
+
+Potions: LatiteREF has no potion module and this fork has no potion API, so the
+Pot counter idea is marked SKIPPED rather than built.
+
+Experience info is marked BLOCKED: the SDK has no XP level, progress or total
+field and there is no getXpLevel signature, so it needs an offset dump first.
+
+Nothing was rebuilt, per the batch-testing workflow.
+
+=== Pass 119 - Second batch: overlay and utility modules (2026-11-29) ===
+All registered in ModuleManager, all Module::DEVELOPMENT, nothing rebuilt.
+
+    - ItemTracker    highlights dropped items with a screen-space box drawn
+                    from the projected hitbox corners, optional fill, outline
+                    thickness, stack count and an item-id filter. The user
+                    wanted a highlight rather than a count history, so the
+                    register entry now says the count idea is not implemented;
+    - DurabilityWarning  reads the armor container through
+                    ActorEquipmentComponent once a tick and prints one chat
+                    line per piece when it drops under Threshold, re-armed
+                    above the threshold or when the piece is removed;
+    - PlayerNotifier compares Level::getPlayerList names on TickEvent, seeds
+                    silently on a level change, and prints [+] / [-] lines;
+    - MessageLogger  appends ChatMessageEvent text to
+                    Latite/ChatLogs/chat-YYYY-MM-DD.txt with optional
+                    timestamps and colour-code stripping;
+    - DirectionHUD   {direction} {degrees} from the player's yaw, yaw 0 =
+                    south so heading = yaw + 180, eight compass labels.
+
+Known gaps recorded in the register: DurabilityWarning checks armour only,
+PlayerNotifier has no chosen-player list, ItemTracker does not track counts
+over time.
+
+=== Pass 120 - Build of the ten-module batch (2026-11-29) ===
+First build of the batch passed with no compile or link errors:
+out/build/run-build.bat exit 0, Latite.dll 4,896,256 bytes at 16:49.
+
+All ten new modules are registered as Module::DEVELOPMENT, so they appear under
+Modules -> Development in the ClickGUI for testing: PitchDisplay, Memory,
+EntityCounter, DirectionHUD, ItemCounter, TntTimer, ItemTracker,
+DurabilityWarning, PlayerNotifier, MessageLogger.
+
+A stale object file from a deleted hud/ItemCounter.cpp (2026-11-27) is still in
+the build tree; it is not in the current source glob and is not linked.
+
+=== Pass 121 - Third batch: AutoGG, InventoryCounter, DeathLogger (2026-11-29) ===
+All three registered in ModuleManager as Module::DEVELOPMENT; nothing rebuilt.
+
+    - AutoGG          port of L-01. The REF Hive-only chat match became a
+                      configurable Trigger text (colour codes stripped,
+                      case-insensitive) with a Server filter using
+                      ServerDetection::matches, optional custom message and a
+                      cooldown. Sends through TextPacket::chat and
+                      PacketSender::sendToServer, the same path
+                      GameScriptingObject uses for sendChatMessage;
+    - InventoryCounter  HUD count of one item id across slots 0-35 and the
+                      offhand, with {count} and {stacks};
+    - DeathLogger     polls LocalPlayer health on TickEvent, logs the first
+                      transition from above zero to zero with time, dimension,
+                      coordinates and carried items to Latite/Deaths/deaths.txt,
+                      re-arms when health returns. Killer is not recorded.
+
+=== Pass 122 - Auto GG parked (2026-11-29) ===
+AutoGG is unregistered from ModuleManager at the user's request; it is Hive-only
+work for later. The files stay in modules/game/AutoGG.* for the future port, but
+no ClickGUI entry or build target remains (CMake globs sources, but nothing
+references the class, so it is not linked into the module list). Register: L-01
+is PARKED and the Development entry is gone.
+
+Follow-up: AutoGG.h and AutoGG.cpp were renamed to .parked so the recursive
+source glob no longer compiles them. The register note now points at the parked
+files, and the next build will not include Auto GG at all.
+
+=== Pass 123 - Build with the third batch (2026-11-29) ===
+out/build/run-build.bat exit 0, no compile or link errors, Latite.dll 4,911,616
+bytes at 17:00. InventoryCounter and DeathLogger compiled; Auto GG is absent
+from the build and the registry.
+
+=== Pass 124 - Arrow Cycler debug removed, Durability Warning covers tools (2026-11-29) ===
+Deleted src/client/memory/hook/hooks/PacketDump.h and its two calls in
+PacketHooks.cpp: that hook wrote %TEMP%\latite_itemstack_dump.txt and pushed
+[PacketDump] lines into chat. Also removed the leftover dump file.
+
+ArrowCycler.cpp: removed the dbg() helper, both Logger::Info calls, the A/B chat
+test, and ItemMove::trySendViaHeader. The module now swaps arrows silently and
+reports nothing to chat or the log.
+
+DurabilityWarning: scans inventory slots 0-35 (hotbar + main) and armour 36-39
+instead of armour only, names the item from Item::id (getHoverName was unused),
+and sends the warning through ClientMessageQueue::push instead of display().
+display() ran on the tick thread and produced the blank chat line the user saw.
+
+Build: exit 0, Latite.dll 4,892,672 bytes at 17:27.
+
+=== Pass 125 - Durability Warning: live per-loss warnings (2026-11-29) ===
+The tick listener had callWhenInactive=true, so the module ran while disabled;
+removed. Threshold slider removed: the module now compares each tracked slot's
+damage value against the previous tick and warns on every increase (10% -> 9%
+prints a line). Only the four worn armour slots and the selected hotbar slot are
+tracked. The first observation of an item, an item change, or a max-damage
+change stores a silent baseline, so equipping damaged gear does not warn and
+switching held items does not warn. Baselines reset on enable/disable.
+
+Build: exit 0, Latite.dll 4,893,696 bytes at 17:32.
+
+=== Pass 126 - Durability Warning always chats (2026-11-29) ===
+Removed the warnInChat setting and its announce checks; the module now always
+pushes its line through ClientMessageQueue. Threshold was already gone in pass
+125, so Durability Warning has no settings left.
+
+Build: exit 0, Latite.dll 4,893,184 bytes at 17:34.
+
+=== Pass 127 - Logs section, durability/logging fixes, GUI stars (2026-11-29) ===
+ClickGUI: new Logs folder (expandable) with Death Logs, Message Logs and Player
+Logs pages. Each lists the files in Latite/<folder> with modified time and size,
+opens the file with ShellExecuteW and has an Open folder row. New NodeKind::
+LogFileList and renderLogs. Module::notWorking + markNotWorking add a yellow
+"* NOT WORKING" badge after a module's name in the card; ArrowCycler,
+ItemTooltip and ShulkerPreview are marked.
+
+HUDEditor: the centre Mod Settings button no longer reacts when a HUD element is
+under the cursor, so centred elements can be dragged and the button stops
+yanking the user back to the ClickGUI.
+
+DeathLogger: still triggers on health 0, plus a fallback that logs the stored
+last-alive position if the local player disappears within 3 s of the last alive
+tick. Logs time, dimension and x/y/z; chat is queued and carries the time too.
+
+ItemCounter: groups dropped stacks by item id, sums the counts and draws one
+label at the group's average position.
+
+PitchDisplay: renamed Pitch/Yaw Display, adds {yaw} and a yaw decimals slider;
+id unchanged.
+
+MessageLogger: announces the full log path in chat once per session.
+PlayerNotifier: new Log to file toggle writing Latite/PlayerLogs, chat now uses
+the queued path.
+
+EntityCounter moved to HUD and TntTimer moved to Game (both confirmed in game).
+InventoryCounter deleted (files, registration, register entry).
+
+Build: exit 0, Latite.dll 4,911,616 bytes at 17:54.
+
+Pass 128: rebuilt after the badge-width guard in drawModuleCard. exit 0,
+Latite.dll relinked at 17:54 (4,911,616 bytes).
+
+=== Pass 129 - Combine threshold, advanced settings, .clearchat (2026-11-29) ===
+Setting::advanced + a collapsible Advanced section in module cards (ClickGUI
+expandedAdvanced). ItemCounter and ItemTracker both got an Advanced "Combine
+threshold" slider, default 1 block, range 0.5-16. ItemCounter clusters stacks by
+centroid distance before summing; ItemTracker draws boxes per stack but only one
+combined count label per cluster.
+
+.clearchat (alias .cc): clears SDK::GuiData::messages, the client chat history.
+Registered in CommandManager.
+
+Confirmed in game and moved out of Development: DirectionHUD, Memory,
+PitchDisplay -> HUD; DurabilityWarning, DeathLogger, MessageLogger -> Game.
+PlayerNotifier stays in Development until tested.
+
+Build: exit 0, Latite.dll 4,922,368 bytes at 18:07.
+
+=== Pass 130 - Sidebar scrolling (2026-11-29) ===
+The ClickGUI sidebar tree is now clipped to the panel's inner area and scrolled
+by the mouse wheel when it overflows: sidebarScroll/sidebarScrollMax,
+treeContentHeight(), and wheel routing in onClick when the cursor is over
+sidebarPanelRect. Row hit-testing also requires the cursor to be inside the
+sidebar panel, so rows scrolled out cannot be clicked.
+
+ItemCounter and ItemTracker confirmed in game and moved from Development to
+Game.
+
+Build: exit 0, Latite.dll 4,922,880 bytes at 18:11 (before the hit-test clamp);
+rebuilt after it.
+
+=== Pass 132 - Uninstall plugins from the Plugins tab (2026-11-29) ===
+PluginManager::uninstallScript(id) validates the id, unloads a running plugin
+through popScript (which dispatches unload-script and drops its listeners), then
+remove_all on Latite/Plugins/<id>. The market card's Installed button is now a
+red Uninstall button: first click arms it ("Confirm"), second click removes the
+folder and clears the installed flag. ClickGUI keeps pendingUninstallPlugin for
+that per-card confirmation.
+
+Build: exit 0, Latite.dll 4,928,000 bytes at 18:24.
+
+Pass 132 addendum: PluginManager::fetchPlugins() now scans Latite/Plugins and
+reads each plugin.json, and loadMarketPlugins merges installed folders that are
+not in the market into the card list (marked "Installed locally."). Every
+installed plugin therefore has an Uninstall card even if the market fetch fails
+or the plugin was delisted. Build: exit 0, Latite.dll 4,934,656 bytes at 18:24.
+
+=== Pass 133 - Plugin tab: instant local list, async market, safe uninstall (2026-11-29) ===
+Crash fix: the Uninstall button no longer calls uninstallScript directly from the
+ClickGUI click (render path). PluginManager::queueUninstall appends to a mutex-
+guarded queue drained at the top of runScriptingOperations, which runs on the
+game thread; the scripting teardown therefore happens off the render path. The
+card flips to Install and notifies "Uninstalling ..."; success/failure is
+reported from the game thread.
+
+Freeze fix: loadMarketPlugins no longer blocks on the network. It builds the card
+list from fetchPlugins() (local Latite/Plugins scan) instantly, sorts installed
+first, then startMarketFetch() runs fetchPluginsFromMarket on a detached thread
+into a shared mutex-guarded state. pollMarketFetch() merges results per frame,
+skipping ids already listed. The subtitle shows "Loading the market in the
+background...". Refresh restarts the same path.
+
+Build: exit 0, Latite.dll 4,943,360 bytes at 18:41.
+
+=== Pass 134 - Durability threshold, windowed HUD offset, blank chat rows (2026-11-29) ===
+DurabilityWarning has its Threshold slider back (1-100, default 20): durability
+losses are still tracked silently at all times, but a chat line is only sent when
+the item falls to or below the threshold. The old 1.26.65 behaviour of warning on
+every loss forever is gone.
+
+HUD windowed/fullscreen offset: HUD positions were rescaled against
+guiData->screenSize even for D2D modules, whose rects are in raw pixels; a
+windowed/fullscreen swap can also report a 0x0 size for a frame, which divided
+positions to zero/NaN and then keepModulesInBounds pushed them off screen, where
+they stayed. HUDEditor now tracks lastGuiSize and lastPixelSize separately,
+rescales each module against its own space, ignores zero/tiny sizes (keeping the
+last valid one so the change back still applies), keepModulesInBounds returns on
+a 0x0 screen, and HUDModule::storePos refuses to normalise against a 0x0 screen.
+
+Blank chat row/window: ClientMessageQueue::push and display now drop messages
+that are empty or contain only colour codes/whitespace, so a logger (or any
+other source) can no longer post an empty chat line that shows as a blank chat
+panel.
+
+Build: exit 0, Latite.dll 4,946,432 bytes at 18:59.
+
+=== Pass 135 - Health Indicator module (2026-11-30) ===
+New HealthIndicator, registered with Module::DEVELOPMENT until it is tested
+in game. Draws each entity's current health above its head through
+RenderOverlayEvent + WorldToScreen, using the same D2D text/plate path as
+TntTimer and ItemCounter.
+
+Settings: Range (4-96, default 48), Only players (off by default), Text size
+(8-32, default 16), Text colour and Plate. The local player and entities with
+no health are skipped, and actors without an attributes component (items,
+boats, ...) are filtered before Actor::getHealth() so its unguarded component
+dereference is never reached.
+
+Build: exit 0, Latite.dll 4,954,112 bytes at 19:40.
+
+=== Pass 136 - Safe eject and Health Indicator bars (2026-11-30) ===
+Eject crash: the DLL could unmap while a detached worker (the plugin-market
+fetch, a plugin async operation or a websocket receive loop) was still running
+code from it, and the old 250 ms delay did not guarantee an event or frame had
+finished either. Added inflight::BackgroundTask around every detached client
+thread and inflight::Scope around Eventing::dispatch and Renderer::render. The
+eject thread now waits up to 5 s for both counters to drain before calling
+FreeLibraryAndExitThread; if something is still running it leaves the already
+inert DLL mapped instead of crashing the game. Removed the duplicate
+MH_Uninitialize() from DllMain (LatiteHooks' destructor already uninitializes
+MinHook).
+
+HealthIndicator no longer draws numbers: it draws a small rounded bar above
+each entity's head, filled red -> yellow -> green by health/max health on a
+dark backing. Settings are now Range, Only players, Bar width (16-120,
+default 48) and Bar height (2-10, default 4); the old text size/colour/plate
+options are gone.
+
+Build: exit 0, Latite.dll 4,954,624 bytes at 19:54.
+
+=== Pass 137 - Health sight, spectator boxes, windowed crash, Nametags and Offhand Key (2026-11-30) ===
+HealthIndicator now hides actors whose head and chest are both behind solid
+blocks: a sub-block ray step against BlockSource::isSolidBlockingBlock runs from
+the camera eye to each body point, and spectators/invisible entities are
+skipped. Added an Opacity slider (0.05-1, default 0.75) that scales both the bar
+fill and its dark backing.
+
+Hitboxes skips invisible actors (spectators and invisible players) before
+drawing a box.
+
+Windowed/fullscreen crash: Present now detects a replacement swap chain and
+reinitializes instead of drawing into the previous chain's targets;
+Renderer::init drops stale targets when the chain changes; a removed D3D device
+or a failed EndDraw reinitializes the renderer instead of throwing out of the
+game's Present call.
+
+Nametags (new, Development): appends a configurable format string to other
+players' nametags. Variables {name}, {hp}, {maxhp}, {dist}, {role}, {cps},
+{ping}; settings Format, Range and Only visible. Invisible/spectator players are
+skipped and Only visible also skips players behind solid blocks. {cps} and
+{ping} are the local connection values because Bedrock does not send other
+players' clicks or ping.
+
+OffhandKey (new, Development): default key F, handles its own keybind and
+performs one swap per press. Sends item stack requests: one Swap between the
+hotbar and offhand when both hold an item, otherwise Take/Place through the
+cursor. Container ids 28 hotbar / 34 offhand / 59 cursor from the 1.26.60
+protocol docs.
+
+Build: exit 0, Latite.dll 4,966,912 bytes at 21:04.
+
+=== Pass 138 - Fast Inventory: instant local open, no screen animation (2026-11-30) ===
+New FastInventory, registered with Module::DEVELOPMENT until it is tested in
+game. Pressing E still sends the normal Interact(OpenInventory), so the server
+opens the player inventory and item transactions remain valid, but the client
+no longer waits for the server's ContainerOpen: the outgoing interact is
+detected in SendPacketEvent, a fabricated inventory ContainerOpen is fed
+through the client's own packet handler on the same frame, and the server's
+matching ContainerOpen is cancelled while the screen is already open. A late
+reply after a quick close is cancelled and answered with a ContainerClose so
+the server does not keep a phantom inventory open.
+
+The slide/fade is a separate Bedrock setting: while FastInventory is enabled it
+sets Bedrock's Screen Animations option (OptionID 488) to off, then restores the
+value that was there before on disable.
+
+Added minimal PacketID values and packet views for Interact (0x21),
+ContainerOpen (0x2E) and ContainerClose (0x2F), and made PacketReceiveEvent
+cancellable so the duplicate server open can be dropped before the vanilla
+handler. PacketHooks now captures the connection context from incoming packets
+and exposes openInventoryLocally() for the module.
+
+Build: exit 0, Latite.dll 4,969,984 bytes at 21:20.
+
+=== Pass 139 - Nametag plate width, target CPS, working offhand key (2026-11-30) ===
+HealthIndicator: removed the solid-block line-of-sight skip added in Pass 137.
+It was dropping every actor before the bar was drawn, so the overlay produced no
+bars at all. Spectator/invisible filtering remains.
+
+Nametags: the format string is now written back through Actor::setNameTag, not
+just into the RenderNameTagEvent buffer. Bedrock sizes the vanilla black plate
+before renderText runs, so appending only in the hook left the extra text
+outside the plate. Each player's original tag is cached by runtime id and
+restored when they leave range, become hidden, or the module is disabled. The
+render hook still builds the same extended line so the drawn text and the plate
+agree.
+
+{cps} now reports the target's own arm swings, counted from incoming
+AnimatePacket (0x2C) actions equal to Swing over a rolling one-second window,
+instead of the local CPSCounter. Bedrock does not send other players' raw
+clicks, so this is a swing rate; {ping} is still the local connection value and
+the setting description now says so.
+
+OffhandKey: Bedrock rejects item stack requests when no container screen is open
+on the server, which is why F did nothing in normal gameplay. F now sends a
+silent Interact(OpenInventory) that bypasses SendPacketEvent so FastInventory
+cannot open a local screen, waits for the server's inventory ContainerOpen,
+cancels it before it reaches the vanilla handler, sends the existing ItemMove
+swap/take-place request while that server-side screen context exists, and sends
+ContainerClose. A two-second timeout drops a failed open and closes the phantom
+server screen. PacketHooks gained sendPacketSilently() for the two synthetic
+packets.
+
+Added AnimatePacket view and PacketID::ANIMATE (0x2C).
+
+Build: not run - the user was in game and asked for file edits only. Everything
+above is unverified in game, including the new offhand server-open path.
+
+
+=== Pass 140 - Real health values and eject safety (2026-11-30) ===
+HealthIndicator and Nametags health: both read health through
+BaseAttributeMap::getInstance, which compared ids.size() to instances.size().
+AttributeInstance is declared with a 0x88-byte body, but the 1.26.65 flat_map
+value vector uses a different element stride, so std::vector computed the wrong
+element count, the equality check failed, and getInstance returned nullptr for
+every entity. HealthIndicator skipped every actor, and Nametags printed -- for
+{hp}/{maxhp}.
+
+getInstance now walks the key and value vectors through their raw begin/end
+pointers, takes the key count from the key bytes and derives the real stride
+from the value bytes, with bounds checks. Attribute access now returns the
+actual instance; HealthIndicator and Nametags also reject non-finite or
+non-positive values.
+
+Eject crash: Nametags::onDisable no longer walks actors or calls setNameTag
+while an eject is queued; onTick/onRenderNameTag also bail out, and OffhandKey
+no longer sends its delayed ContainerClose during eject. Actor::getAttribute
+now returns null instead of dereferencing a missing attributes component.
+
+Build: out/build/run-build.bat exit 0; Latite.dll 4,984,320 bytes at 22:12.
+
+Not verified in game. Remote player health still depends on the server sending
+their attributes; a target that still shows -- was not synced by that server.
+
+=== Pass 141 - Eject/windowed crash root cause, offhand parked (2026-11-30) ===
+The eject crash and the windowed/fullscreen crash are the same bug.
+LatiteCrash-2026-11-29_22-27-25.dmp reports "SEH exception in
+MinecraftGame::_update hook" at Latite.dll+0x1265C3. Relinking the same objects
+with /MAP (the .text section is byte-identical to the crash build) resolves the
+frames: HUDEditor::onRenderLayer -> HUDEditor::renderModules, and the faulting
+instruction loads the vtable of Renderer::d2dCtx, which sits at Renderer+0xD8.
+renderModules calls Renderer::getScreenSize(), which did
+d2dCtx->GetPixelSize() with no null check. Renderer::shutdownForEject() and the
+ResizeBuffers reinit both release d2dCtx, but the game keeps running its UI pass
+and dispatches RenderLayerEvent afterwards (HUDEditor listens with
+callWhenInactive). Eject therefore crashed right after the config save, and a
+windowed switch crashed in the same place. The HUD editor path that calls
+getScreenSize is in HEAD (the committed HUD editor work), not in the Pass 139/140
+health changes.
+
+getScreenSize now returns 0x0 when there is no device context; onRenderLayer
+returns early while an eject is queued. Renderer::init takes the swap chain's
+real BufferCount instead of a hardcoded 3 (a recreated windowed chain can have a
+different count), and render() reinitializes rather than indexing past the
+cached targets.
+
+OffhandKey does nothing and cannot with its current mechanism. It sends the same
+ItemMove hand-built Item Stack Request that ArrowCycler already proved moves
+nothing in game (client-side setItem, the container take/place handler and 0x93
+requests were all tried; see Module Ideas). Marked NOT WORKING and parked with
+the yellow badge; the code stays as the reference for a rework that lets the
+game's own container manager create the request so the client applies the
+response.
+
+Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 4,984,832 bytes
+at 22:45.
+
+Not verified in game: the crash fix needs one eject and one windowed/fullscreen
+switch on the new DLL. Offhand remains parked, not retested.
+
+=== Pass 142 - NOT WORKING tab, Development renamed to Testing (2026-11-30) ===
+The ClickGUI module sidebar now separates broken modules from the ordinary
+development ones. Module::NOT_WORKING is a new category, and markNotWorking()
+moves the module into it while still setting the yellow "* NOT WORKING" badge.
+ArrowCycler, ItemTooltip, ShulkerPreview and OffhandKey therefore left the
+development list automatically.
+
+Modules -> Development is renamed Modules -> Testing (same node id
+"modules.development", so the saved last-selected node still resolves).
+
+Modules -> NOT WORKING is new and hidden by default. It appears only when the
+new client setting "NOT WORKING tab" (notWorkingTab, BoolValue(false), in
+Config -> Client) is enabled. Its description states that nothing in the tab
+works, that every module there is broken and unfinished, and that it is
+strictly for development. When the setting is off, the sidebar skips the row,
+its subtree height and keyboard navigation skip it, and selecting it (including
+from a saved last node) falls back to the game list.
+
+Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 4,985,856 bytes
+at 14:52 (Nov 30). Not viewed in game: the tab needs "NOT WORKING tab" enabled in
+Config -> Client, then a reopen of the menu to see the new row and the four
+parked modules under it.
+
+=== Pass 143 - Quit freeze and parked OffhandKey side effects (2026-11-30) ===
+Two separate reports, two separate causes; neither is related to the
+NOT WORKING tab change (its setting is still false in the saved config).
+
+Quit freeze: Latite's DllMain ran the whole singleton teardown on
+DLL_PROCESS_DETACH, including LatiteHooks::disable() (MH_DisableHook plus
+unhook_all), LatiteHooks::~LatiteHooks() (MH_Uninitialize), ~Renderer()
+(releasing D3D objects) and the event/module/screen destructors. When the game
+process exits, that runs under the loader lock after the other threads have
+been terminated, so any lock or wait inside that teardown can never complete.
+The daily logs from 11-27, 11-28 and 11-29 all contain "Latite Client
+detached."; today's latest.log does not, and no crash dump was written, which
+matches a freeze inside that detach path rather than an exception. DllMain now
+does no teardown on process detach (the OS reclaims the process anyway); the
+eject path is unchanged and still does its own cleanup and FreeLibrary.
+
+Inventory not opening: the saved config has FastInventory disabled and
+OffhandKey enabled. OffhandKey is the only remaining module that touches the
+inventory packets: it silently sends Interact(OpenInventory), cancels the
+server's ContainerOpen, sends the hand-built Item Stack Request that is known
+not to be accepted, and closes the container 150 ms later. Pressing F could
+therefore leave the container session out of sync for the rest of the run.
+Since the module is parked as NOT WORKING anyway, it now registers no
+listeners at all: F does nothing and the parked code cannot send packets.
+ItemTooltip, ShulkerPreview and ArrowCycler were already disabled in the
+config, so the other parked modules were not running.
+
+Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 4,979,200 bytes
+at 15:57 (Nov 30). Not verified in game: needs a fresh inject, one F press, an
+inventory open, and a normal Minecraft quit.
+
+=== Pass 144 - Profiles persist, profile overwrite UI, MessageLogger chat spam (2026-11-30) ===
+Startup always opened Configs/default.json, so the profile picked in the previous
+session was replaced on the next inject. ConfigManager::loadUserConfig() now
+writes the opened profile's file stem to Configs/last-profile.txt, and
+loadMaster() reopens that profile after loading the default config. A missing or
+unreadable remembered profile falls back to default. Both the Profiles tab and
+.config load go through loadUserConfig(), so both persist. Deleting the active
+profile clears the marker and falls back to default.
+
+The Profiles tab now lists default.json as an editable "Default" profile at the
+top of the list instead of hiding it. It can be loaded and overwritten, but not
+deleted (creating a new profile still reserves the name). Every profile row has
+an Overwrite button that writes the current settings into that profile without
+switching to it. The page also shows "Auto-saving to "<profile>" when this menu
+closes." so the existing close-menu save is visible. Profile-name validation for
+"default" now reports that it already exists.
+
+MessageLogger registered ChatMessageEvent with callWhenInactive = true, so a
+disabled logger kept appending chat and pushed "Message Logger: writing to
+C:/..." into chat once per session. That is why the line appeared regardless of
+which modules were on. The listener now runs only while the module is enabled,
+and the chat path announcement (and its saidPath member) is gone.
+
+Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 4,988,416
+bytes at 16:18 (Nov 30). Not verified in game: needs an inject to confirm the
+remembered profile reopens, a chat message with MessageLogger off to confirm no
+path line, and a click of Overwrite to confirm the profile file updates.

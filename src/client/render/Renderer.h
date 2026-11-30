@@ -157,8 +157,14 @@ public:
 
     void setFontFamily2(std::wstring const& f2) { fontFamily2 = f2; }
 
+    // The device context is released while a swap chain is resized (windowed
+    // <-> fullscreen) and when the client ejects, but the game still runs its
+    // UI pass and dispatches render events during that window. Callers must be
+    // able to ask for the size without dereferencing a null context.
     [[nodiscard]] D2D1_SIZE_F getScreenSize() {
-        return { (float)d2dCtx->GetPixelSize().width, (float)d2dCtx->GetPixelSize().height };
+        if (!d2dCtx) return D2D1_SIZE_F { 0.f, 0.f };
+        const D2D1_SIZE_U size = d2dCtx->GetPixelSize();
+        return { (float)size.width, (float)size.height };
     }
 
     [[nodiscard]] float getDeltaTime() { return deltaTime; }

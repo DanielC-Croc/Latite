@@ -1,6 +1,7 @@
 #pragma once
 #include "client/event/Event.h"
 #include "client/event/Listener.h"
+#include "client/misc/InFlight.h"
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -22,6 +23,7 @@ public:
     bool dispatch(T&& ev)
         requires std::derived_from<std::remove_reference_t<T>, Event>
     {
+        inflight::Scope inFlight;
         using EventType = std::remove_reference_t<T>;
         std::vector<Registration> snapshot;
 

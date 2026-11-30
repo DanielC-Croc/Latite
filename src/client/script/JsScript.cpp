@@ -9,6 +9,7 @@
 
 #include "client/Latite.h"
 #include "client/misc/ClientMessageQueue.h"
+#include "client/misc/InFlight.h"
 #include "mc/common/client/game/GameCore.h"
 
 #include "class/classes/JsVec2.h"
@@ -374,6 +375,7 @@ namespace {
     void doRequestPermission(JsPlugin* plugin, std::wstring message, JsPlugin::UserPermission permission) {
         auto gameWindow = SDK::GameCore::get()->hwnd;
         std::thread([plugin, message = std::move(message), permission, gameWindow] {
+            inflight::BackgroundTask task;
             int answer = MessageBoxW(gameWindow, message.c_str(), L"Permission Request",
                                      MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND);
             if (answer != IDYES) return;

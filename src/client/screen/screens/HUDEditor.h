@@ -46,7 +46,10 @@ private:
     float anim = 0.f;
     Vec2 dragOffset = {};
     std::vector<d2d::Rect> controls = {};
-    std::optional<Vec2> lastScreenSize = std::nullopt;
+    // HUD rects live in GUI units (Minecraft-rendered) or raw pixels (D2D),
+    // so each space remembers its own last size.
+    std::optional<Vec2> lastGuiSize = std::nullopt;
+    std::optional<Vec2> lastPixelSize = std::nullopt;
 
     struct SnapLine {
         float left, middle, right;

@@ -344,7 +344,8 @@ void* GenericHooks::ActorRenderDispatcher_render(void* obj, SDK::BaseActorRender
 
 void GenericHooks::LevelRendererPlayer_renderOutlineSelection(SDK::LevelRendererPlayer* obj, SDK::ScreenContext* scn,
                                                               void* block, void* region, BlockPos pos) {
-    OutlineSelectionEvent ev { pos };
+    OutlineSelectionEvent ev { pos, reinterpret_cast<SDK::Block*>(block),
+                               reinterpret_cast<SDK::BlockSource*>(region) };
     if (!Eventing::get().dispatch(ev)) {
         OutlineSelectionHook->oFunc<decltype(&LevelRendererPlayer_renderOutlineSelection)>()(obj, scn, block, region,
                                                                                              pos);

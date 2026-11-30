@@ -321,7 +321,7 @@
     "client.module.movableScoreboard.name": "スコアボードの移動",
     "client.module.movableScoreboard.desc": "スコアボードを移動可能にします。",
     "client.module.commandShortcuts.name": "コマンドショートカット",
-    "client.module.commandShortcuts.desc": "/gmc、/gmsなどのコマンドのショートカット。",
+    "client.module.commandShortcuts.desc": "Bind commands or chat messages to their own keys without opening chat.",
     "client.module.discordPresence.name": "Discordプレゼンス",
     "client.module.discordPresence.desc": "Discordに現在のLatiteクライアントのセッションを表示します。",
     "client.module.debugInfo.name": "Javaデバッグ情報",

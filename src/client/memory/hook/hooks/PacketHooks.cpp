@@ -2,6 +2,8 @@
 #include "PacketHooks.h"
 #include "client/script/PluginManager.h"
 #include <mc/common/network/MinecraftPackets.h>
+#include <mc/common/network/packet/ContainerOpenPacket.h>
+#include <atomic>
 #include <limits>
 #include <type_traits>
 #include <unordered_map>
@@ -17,6 +19,12 @@ namespace {
 
     std::array<std::shared_ptr<Hook>, PacketHookArraySize> PacketHookArray;
     std::unordered_map<uintptr_t, std::shared_ptr<Hook>> PacketHooksByVtableSlot;
+
+    // Connection context needed to feed a local packet through the client's
+    // real handler. All of these come from packets the server already sent.
+    std::atomic<void*> handlerNetworkIdentifier { nullptr };
+    std::atomic<void*> handlerNetEventCallback { nullptr };
+    std::atomic<void*> containerOpenDispatcher { nullptr };
 }
 
 void PacketHooks::PacketSender_sendToServer(SDK::PacketSender* sender, SDK::Packet* packet) {
@@ -35,11 +43,54 @@ std::shared_ptr<SDK::Packet> PacketHooks::MinecraftPackets_createPacket(SDK::Pac
     return genPacket;
 }
 
+bool PacketHooks::openInventoryLocally() {
+    const auto packetIndex = static_cast<size_t>(SDK::PacketID::CONTAINER_OPEN);
+    auto const& hook = PacketHookArray[packetIndex];
+    if (!hook) return false;
+
+    void* networkIdentifier = handlerNetworkIdentifier.load(std::memory_order_relaxed);
+    void* netEventCallback = handlerNetEventCallback.load(std::memory_order_relaxed);
+    if (!networkIdentifier || !netEventCallback) return false;
+
+    auto packet = SDK::MinecraftPackets::createPacket(SDK::PacketID::CONTAINER_OPEN);
+    if (!packet) return false;
+
+    auto* open = static_cast<SDK::ContainerOpenPacket*>(packet.get());
+    open->containerId = SDK::ContainerID::Inventory;
+    open->containerType = SDK::ContainerType::Inventory;
+    open->pos = { 0, 0, 0 };
+    open->entityUniqueID = -1;
+
+    void* dispatcher = reinterpret_cast<void*>(packet->handler);
+    if (!dispatcher) dispatcher = containerOpenDispatcher.load(std::memory_order_relaxed);
+    if (!dispatcher) return false;
+
+    hook->oFunc<decltype(&PacketHandlerDispatcherInstance_handle)>()(dispatcher, networkIdentifier,
+                                                                     netEventCallback, packet);
+    return true;
+}
+
+bool PacketHooks::sendPacketSilently(SDK::PacketSender* sender, SDK::Packet* packet) {
+    if (!sender || !packet || !SendToServerHook) return false;
+
+    SendToServerHook->oFunc<decltype(&PacketSender_sendToServer)>()(sender, packet);
+    return true;
+}
+
 void PacketHooks::PacketHandlerDispatcherInstance_handle(void* instance, void* networkIdentifier,
                                                          void* netEventCallback, std::shared_ptr<SDK::Packet>& packet) {
     if (!packet) return;
 
     auto packetId = packet->getID();
+
+    if (networkIdentifier && netEventCallback) {
+        handlerNetworkIdentifier.store(networkIdentifier, std::memory_order_relaxed);
+        handlerNetEventCallback.store(netEventCallback, std::memory_order_relaxed);
+    }
+    if (packetId == SDK::PacketID::CONTAINER_OPEN && instance) {
+        containerOpenDispatcher.store(instance, std::memory_order_relaxed);
+    }
+
     auto hook = PacketHookArray[static_cast<size_t>(static_cast<std::underlying_type_t<SDK::PacketID>>(packetId))];
     if (!hook && instance) {
         auto** vft = *reinterpret_cast<void***>(instance);
@@ -55,7 +106,7 @@ void PacketHooks::PacketHandlerDispatcherInstance_handle(void* instance, void* n
 
     if (isMainThread) {
         PacketReceiveEvent ev { packet.get() };
-        Eventing::get().dispatch(ev);
+        if (Eventing::get().dispatch(ev)) return;
 
         if (packetId == SDK::PacketID::MODAL_FORM_REQUEST) {
             auto pkt = std::static_pointer_cast<SDK::ModalFormRequestPacket>(packet);

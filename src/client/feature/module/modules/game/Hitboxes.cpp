@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <glm/glm.hpp>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -24,8 +25,6 @@ namespace {
 constexpr float eyeLineOverhang = 0.05f;
 // Length of the "looking at" line, in blocks.
 constexpr float lookingAtLength = 3.f;
-// Distance from the feet to the eyes of the local player.
-constexpr float selfEyeHeight = 1.62f;
 constexpr float degToRad = 3.14159265358979323846f / 180.f;
 // How far the game's reported hit point may sit outside a box and still count
 // as that box's surface.
@@ -113,6 +112,22 @@ Vec3 cameraForward(SDK::ClientInstance* client) {
     return { forward.x, forward.y, forward.z };
 }
 
+// Use the view-matrix ray when it agrees with the player's look direction, and
+// fall back to the look direction if the matrix is stale or uses a different
+// axis convention. This keeps third-person/freelook camera aim while making
+// first-person aiming work on builds where the matrix cannot be trusted.
+Vec3 aimDirection(SDK::ClientInstance* client, SDK::LocalPlayer* self) {
+    const Vec3 viewDir = cameraForward(client);
+    if (!self || !self->actorRotation) return viewDir;
+
+    const Vec2 rot = self->getRot();
+    const Vec3 lookDir = lookingDirection(rot.y, rot.x).normalized();
+    if (viewDir.magnitude() < 0.001f) return lookDir;
+
+    const float alignment = viewDir.x * lookDir.x + viewDir.y * lookDir.y + viewDir.z * lookDir.z;
+    return alignment > 0.5f ? viewDir : lookDir;
+}
+
 bool boxContainsPoint(const AABB& box, const Vec3& point, float tolerance) {
     return point.x >= box.lower.x - tolerance && point.x <= box.higher.x + tolerance &&
            point.y >= box.lower.y - tolerance && point.y <= box.higher.y + tolerance &&
@@ -161,9 +176,11 @@ Hitboxes::Hitboxes()
     : Module("hitboxes", L"Hitboxes", L"Shows entity bounding boxes.", Module::GAME) {
     addSetting("boxColor", L"Box", L"The hitbox color.", boxColor);
     addSetting("onlyPlayers", L"Only players", L"Only draw hitboxes for players.", onlyPlayers);
-
-    // The hit indicator settings are not registered any more: the feature is
-    // vaulted (see "Vaulted Modules and Settings.txt" and hitIndicatorVaulted).
+    addSetting("hitIndicator", L"Hit indicator", L"Highlight the entity under the crosshair.", hitIndicator);
+    addSetting("hitIndicatorColor", L"Hit indicator colour", L"Colour of the highlighted box.", hitIndicatorColor,
+               "hitIndicator");
+    addSliderSetting("hitDistance", L"Hit distance", L"Maximum distance for the hit indicator, in blocks.",
+                     hitDistance, FloatValue(1.f), FloatValue(8.f), FloatValue(1.f), "hitIndicator");
 
     addSetting("showEyeLine", L"Show Eye Line", L"Whether or not to show the eye line.", showEyeLine);
     Setting::Condition eyeCondition("showEyeLine");
@@ -193,6 +210,9 @@ void Hitboxes::onRenderLevel(Event& evGeneric) {
     SDK::Level* level = client->minecraft->getLevel();
     if (!level) return;
 
+    SDK::LevelRendererPlayer* renderPlayer = levelRenderer->getLevelRendererPlayer();
+    if (!renderPlayer) return;
+
     SDK::LocalPlayer* self = client->getLocalPlayer();
     const bool includeItems = std::get<BoolValue>(items);
     const bool playersOnly = std::get<BoolValue>(onlyPlayers);
@@ -200,7 +220,9 @@ void Hitboxes::onRenderLevel(Event& evGeneric) {
     const bool drawLookingAt = std::get<BoolValue>(showLookingAt);
 
     // Collect the boxes first: the hit indicator needs to know which one the
-    // crosshair is on before anything is drawn.
+    // crosshair is on before anything is drawn. Render-time interpolation keeps
+    // the boxes on moving entities instead of stepping once per tick.
+    const float tickAlpha = client->minecraft->timer ? std::clamp(client->minecraft->timer->alpha, 0.f, 1.f) : 1.f;
     std::vector<BoxEntry> entries;
     for (SDK::Actor* actor : level->getRuntimeActorList()) {
         if (!actor || actor == self) continue;
@@ -209,68 +231,82 @@ void Hitboxes::onRenderLevel(Event& evGeneric) {
         // getBoundingBox(), so an actor without them has to be skipped.
         if (!actor->aabbShape || !actor->stateVector) continue;
 
+        // Spectators and invisible players are not rendered by the game, so
+        // their boxes must not be drawn either.
+        if (actor->isInvisible()) continue;
+
         if (playersOnly && !actor->isPlayer()) continue;
         if (actor->isItem() && !includeItems) continue;
 
-        const AABB& box = actor->getBoundingBox();
+        AABB box = actor->getBoundingBox();
         if (box.higher.y - box.lower.y <= 0.01f || box.higher.x < box.lower.x ||
             box.higher.z < box.lower.z)
             continue;
 
+        const Vec3& pos = actor->getPos();
+        const Vec3& oldPos = actor->getPosOld();
+        const Vec3 delta {
+            std::lerp(oldPos.x, pos.x, tickAlpha) - pos.x,
+            std::lerp(oldPos.y, pos.y, tickAlpha) - pos.y,
+            std::lerp(oldPos.z, pos.z, tickAlpha) - pos.z,
+        };
+        // A freshly spawned actor can have a zero/garbage old position; do not
+        // teleport its box across the world for one frame.
+        if (std::fabs(delta.x) < 8.f && std::fabs(delta.y) < 8.f && std::fabs(delta.z) < 8.f) {
+            box.lower.x += delta.x;
+            box.lower.y += delta.y;
+            box.lower.z += delta.z;
+            box.higher.x += delta.x;
+            box.higher.y += delta.y;
+            box.higher.z += delta.z;
+        }
+
         entries.push_back({ actor, box });
     }
 
-    // Hit indicator is vaulted: it never lit up reliably in game, so nothing is
-    // highlighted any more and targetIndex always stays -1. The implementation
-    // below is kept for a later fix; the whole block is compiled out.
+    // Pick the entity under the crosshair first, so it can be highlighted in
+    // its own colour instead of the normal box colour.
     int targetIndex = -1;
-    if constexpr (!hitIndicatorVaulted) {
-        Vec3 eye {};
-        if (self) {
-            const Vec3& selfPos = self->getPos();
-            eye = Vec3 { selfPos.x, selfPos.y + selfEyeHeight, selfPos.z };
-        }
-
-        const Vec3 viewDir = cameraForward(client);
+    if (std::get<BoolValue>(hitIndicator) && self) {
+        // getOrigin() is the interpolated render camera, which is the eye used
+        // by the crosshair in first person and the camera in third person.
+        const Vec3 eye = renderPlayer->getOrigin();
+        const Vec3 viewDir = aimDirection(client, self);
         const float reach = std::get<FloatValue>(hitDistance);
 
         SDK::HitResult* hitResult = level->getHitResult();
         const bool pickHitEntity = hitResult && hitResult->hitType == SDK::HitType::ENTITY;
 
+        // A block reported by the game closer than a candidate means that
+        // candidate is behind the block, so it cannot actually be hit.
+        float wallDistance = std::numeric_limits<float>::max();
+        if (hitResult && hitResult->hitType == SDK::HitType::BLOCK) {
+            wallDistance = eye.distance(hitResult->hitPos);
+        }
+
         // True hit indicator: the box under the crosshair, inside the reach
         // distance, and not hidden behind a block. Only one entity can be the
         // crosshair target, so the nearest box that qualifies wins. Two
-        // independent aim tests are used so a wrong yaw convention cannot break
-        // this: the camera forward ray, and the entity hit point the game itself
-        // reported.
-        if (self) {
-            float bestDistance = reach;
+        // independent aim tests are used: the camera/player ray, and the entity
+        // hit point the game itself reported (mPos, not mRayDir).
+        float bestDistance = reach;
+        for (size_t i = 0; i < entries.size(); ++i) {
+            const AABB& box = entries[i].box;
+            bool aimed = false;
+            float distance = 0.f;
 
-            for (size_t i = 0; i < entries.size(); ++i) {
-                const AABB& box = entries[i].box;
-                bool aimed = false;
-                float distance = 0.f;
-
-                if (pickHitEntity && boxContainsPoint(box, hitResult->end, pickPointTolerance)) {
-                    aimed = true;
-                    distance = distanceToBox(eye, box);
-                } else if (rayHitsBox(eye, viewDir, box, bestDistance, distance)) {
-                    aimed = true;
-                }
-
-                if (aimed && distance <= bestDistance) {
-                    bestDistance = distance;
-                    targetIndex = static_cast<int>(i);
-                }
+            if (pickHitEntity && boxContainsPoint(box, hitResult->hitPos, pickPointTolerance)) {
+                aimed = true;
+                distance = distanceToBox(eye, box);
             }
 
-            // A block reported by the game closer than the target means the
-            // target is behind it, so it cannot actually be hit.
-            if (targetIndex >= 0 && hitResult && hitResult->hitType == SDK::HitType::BLOCK) {
-                const float wallDistance = eye.distance(hitResult->end);
-                if (wallDistance > 0.5f && wallDistance < reach && bestDistance > wallDistance) {
-                    targetIndex = -1;
-                }
+            if (!aimed && rayHitsBox(eye, viewDir, box, bestDistance, distance)) {
+                aimed = true;
+            }
+
+            if (aimed && distance <= bestDistance && distance <= wallDistance + 0.05f) {
+                bestDistance = distance;
+                targetIndex = static_cast<int>(i);
             }
         }
     }

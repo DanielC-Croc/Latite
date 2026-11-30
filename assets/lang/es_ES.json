@@ -321,7 +321,7 @@
     "client.module.movableScoreboard.name": "Cuadro de marcador movible",
     "client.module.movableScoreboard.desc": "Hace que el marcador se mueva.",
     "client.module.commandShortcuts.name": "Atajos de Comandos",
-    "client.module.commandShortcuts.desc": "Accesos directos para comandos como /gmc: /gms: etc.",
+    "client.module.commandShortcuts.desc": "Bind commands or chat messages to their own keys without opening chat.",
     "client.module.discordPresence.name": "Actividad de Discord",
     "client.module.discordPresence.desc": "Muestra tu sesión actual de Latite Client en Discord.",
     "client.module.debugInfo.name": "Información de depuración (debug) de Java",

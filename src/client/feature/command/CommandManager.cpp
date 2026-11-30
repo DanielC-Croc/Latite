@@ -12,6 +12,7 @@
 #include "commands/ScriptCommand.h"
 #include "commands/SetPrefixCommand.h"
 #include "commands/ConfigCommand.h"
+#include "commands/ClearChatCommand.h"
 //
 
 CommandManager::CommandManager() {
@@ -21,6 +22,7 @@ CommandManager::CommandManager() {
     this->items.push_back(std::make_shared<ScriptCommand>());
     this->items.push_back(std::make_shared<SetPrefixCommand>());
     this->items.push_back(std::make_shared<ConfigCommand>());
+    this->items.push_back(std::make_shared<ClearChatCommand>());
 }
 
 void CommandManager::refreshLocalization() {

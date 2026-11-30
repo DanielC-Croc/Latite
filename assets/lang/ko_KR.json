@@ -321,7 +321,7 @@
     "client.module.movableScoreboard.name": "이동 가능한 점수판",
     "client.module.movableScoreboard.desc": "점수판을 움직일 수 있게 합니다.",
     "client.module.commandShortcuts.name": "명령어 단축어",
-    "client.module.commandShortcuts.desc": "짧은 명령어를 사용할 수 있습니다. 예: /gmc, /gms, 기타 등등...",
+    "client.module.commandShortcuts.desc": "Bind commands or chat messages to their own keys without opening chat.",
     "client.module.discordPresence.name": "Discord 활동",
     "client.module.discordPresence.desc": "현재 Latite Client 세션을 Discord에 표시합니다.",
     "client.module.debugInfo.name": "Java 디버그 정보",

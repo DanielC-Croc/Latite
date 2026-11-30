@@ -321,7 +321,7 @@
     "client.module.movableScoreboard.name": "Scoreboard",
     "client.module.movableScoreboard.desc": "Možnost přesouvat scoreboard.",
     "client.module.commandShortcuts.name": "Zkratky příkazů",
-    "client.module.commandShortcuts.desc": "Dovoluje užití zkratek pro příkazy jako /gmc: /gms: a další.",
+    "client.module.commandShortcuts.desc": "Bind commands or chat messages to their own keys without opening chat.",
     "client.module.discordPresence.name": "Stav na Discordu",
     "client.module.discordPresence.desc": "Zobrazuje informace o hře zachycené Latite Clientem ve tvém stavu na Discordu.",
     "client.module.debugInfo.name": "Java F3 Menu",

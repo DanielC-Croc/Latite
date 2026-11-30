@@ -322,7 +322,7 @@
     "client.module.movableScoreboard.name": "لوحة المعلومات القابلة للتحريك",
     "client.module.movableScoreboard.desc": "يجعل لوحة المعلومات الجانبية قابلة للتحريك.",
     "client.module.commandShortcuts.name": "أختصارات للأوامر",
-    "client.module.commandShortcuts.desc": "اختصارات لأوامر مثل :gmc/ و :gms/ و إلخ.",
+    "client.module.commandShortcuts.desc": "Bind commands or chat messages to their own keys without opening chat.",
     "client.module.discordPresence.name": "حالة الديسكورد",
     "client.module.discordPresence.desc": "يعرض لك الوقت الذي تم تقضيته على كلاينت لاتيت في الديسكورد.",
     "client.module.debugInfo.name": "قائمة F3",

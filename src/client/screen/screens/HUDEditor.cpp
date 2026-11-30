@@ -83,7 +83,16 @@ void HUDEditor::onRender(Event& ev) {
             static d2d::Color col = oCol;
             d2d::Color outlineCol = d2d::Color::RGB(0, 0, 0).asAlpha(0.28f);
 
-            bool state = shouldSelect(btnRect, cursorPos);
+            // A HUD element under the cursor wins over this button, otherwise
+            // modules parked in the middle of the screen cannot be dragged.
+            bool overModule = false;
+            Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
+                if (overModule || !mod->isEnabled() || !mod->isHud()) return;
+                auto* hud = static_cast<HUDModule*>(mod.get());
+                if (hud->isActive() && shouldSelect(hud->getRect(), cursorPos)) overModule = true;
+            });
+
+            bool state = shouldSelect(btnRect, cursorPos) && !overModule;
             if (state && justClicked[0]) {
                 Latite::getScreenManager().exitCurrentScreen();
                 Latite::getScreenManager().showScreen<ClickGUI>();
@@ -146,6 +155,12 @@ void HUDEditor::onClick(Event& evGeneric) {
 }
 
 void HUDEditor::onRenderLayer(Event& evGeneric) {
+    // Ejecting disables the modules and shuts the renderer down before the
+    // game stops running its UI pass. This event is registered with
+    // callWhenInactive, so it still arrives for a frame after that and every
+    // line below touches game or renderer state that is already gone.
+    if (Latite::get().isEjectQueued()) return;
+
     auto& ev = static_cast<RenderLayerEvent&>(evGeneric);
     bool mcRenderer = Latite::get().useMinecraftRenderer();
 
@@ -283,24 +298,46 @@ void HUDEditor::renderModules(SDK::MinecraftUIRenderContext* ctx, bool forceMine
     }
 
     auto guiData = SDK::ClientInstance::get()->getGuiData();
+    const Vec2 guiSize = guiData->screenSize;
+    const D2D1_SIZE_F pixelSize = Latite::getRenderer().getScreenSize();
+    const Vec2 pixelSpace = { pixelSize.width, pixelSize.height };
+    const bool mcRenderer = Latite::get().useMinecraftRenderer();
 
-    if (!lastScreenSize) {
-        lastScreenSize = guiData->screenSize;
-    } else {
-        if (*lastScreenSize != guiData->screenSize) {
-            Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
-                if (mod->isHud()) {
-                    HUDModule* rMod = reinterpret_cast<HUDModule*>(mod.get());
-                    Vec2 oPos = rMod->getRect().getPos();
-                    Vec2 oPercent = oPos / *lastScreenSize;
-                    Vec2 new_ = guiData->screenSize * oPercent;
-                    rMod->setPos(new_);
-                }
-            });
-        }
+    // A HUD rect is in GUI units when the Minecraft renderer draws it and in
+    // raw pixels when D2D does. Rescaling both against guiData->screenSize
+    // used the wrong ratio for D2D modules whenever the GUI scale changed with
+    // the window, so they drifted and never came back in fullscreen.
+    auto rescaleHud = [&](bool guiSpace, Vec2 const& from, Vec2 const& to) {
+        if (from.x <= 0.f || from.y <= 0.f || to.x <= 0.f || to.y <= 0.f) return;
+        Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
+            if (!mod->isHud()) return;
+            auto* hud = static_cast<HUDModule*>(mod.get());
+            if ((mcRenderer || hud->forceMinecraftRenderer()) != guiSpace) return;
+            const Vec2 pos = hud->getRect().getPos();
+            hud->setPos({ pos.x / from.x * to.x, pos.y / from.y * to.y });
+        });
+    };
+
+    // While the swap chain is being recreated for a windowed/fullscreen
+    // switch, the reported size can be 0 for a frame. Do not scale from or
+    // into that, and keep the last real size so the change back is applied
+    // against the right one.
+    const bool guiSizeValid = guiSize.x > 0.f && guiSize.y > 0.f;
+    const bool pixelSizeValid = pixelSpace.x > 0.f && pixelSpace.y > 0.f;
+
+    if (!lastGuiSize) {
+        if (guiSizeValid) lastGuiSize = guiSize;
+    } else if (guiSizeValid && *lastGuiSize != guiSize) {
+        rescaleHud(true, *lastGuiSize, guiSize);
+        lastGuiSize = guiSize;
     }
 
-    lastScreenSize = guiData->screenSize;
+    if (!lastPixelSize) {
+        if (pixelSizeValid) lastPixelSize = pixelSpace;
+    } else if (pixelSizeValid && *lastPixelSize != pixelSpace) {
+        rescaleHud(false, *lastPixelSize, pixelSpace);
+        lastPixelSize = pixelSpace;
+    }
 
     if (isActive() || SDK::ClientInstance::get()->minecraftGame->isCursorGrabbed() || forMenu) {
         Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
@@ -385,6 +422,10 @@ void HUDEditor::renderModule(HUDModule* mod, SDK::MinecraftUIRenderContext* ctx)
             drawResizeHandle(dc, mod);
         }
     }
+
+    // A first-run module rendered at the centre of the screen gets shifted by
+    // half its size so the element itself, not its corner, sits in the middle.
+    mod->applyPendingCenter();
 }
 
 d2d::Rect HUDEditor::resizeHandleRect(HUDModule* mod) {
@@ -811,6 +852,10 @@ void HUDEditor::doSnapping(Vec2 const&) {
 }
 
 void HUDEditor::keepModulesInBounds(Vec2 const& ss) {
+    // A zero/tiny size happens for a frame during a fullscreen toggle. Clamping
+    // against it would move every module off screen and save that position.
+    if (ss.x < 1.f || ss.y < 1.f) return;
+
     Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
         if (mod->isEnabled() && mod->isHud()) {
             HUDModule* rMod = static_cast<HUDModule*>(mod.get());

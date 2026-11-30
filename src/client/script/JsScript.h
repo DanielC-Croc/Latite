@@ -4,6 +4,7 @@
 #include <functional>
 #include <exception>
 #include <util/ChakraUtil.h>
+#include "client/misc/InFlight.h"
 #ifdef LATITE_CRASH_REPORTING
 #include "util/ExceptionHandler.h"
 #endif
@@ -97,11 +98,15 @@ public:
         void run() {
 #ifdef LATITE_CRASH_REPORTING
             thr = std::make_shared<std::thread>([this] {
+                inflight::BackgroundTask task;
                 DebugExceptionHandler::RunVoidWithSehGuard(runWithCppBoundary, this,
                                                            "Caught SEH exception in a Latite async operation");
             });
 #else
-            thr = std::make_shared<std::thread>(std::thread(initFunc, this));
+            thr = std::make_shared<std::thread>([this] {
+                inflight::BackgroundTask task;
+                initFunc(this);
+            });
 #endif
             thr->detach();
         }

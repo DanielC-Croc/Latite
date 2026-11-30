@@ -321,7 +321,7 @@
     "client.module.movableScoreboard.name": "Scoreboard Móvel",
     "client.module.movableScoreboard.desc": "Torna o scoreboard móvel.",
     "client.module.commandShortcuts.name": "Atalhos de Comandos",
-    "client.module.commandShortcuts.desc": "Atalhos para comandos como /gmc; /gms; etc.",
+    "client.module.commandShortcuts.desc": "Bind commands or chat messages to their own keys without opening chat.",
     "client.module.discordPresence.name": "Presença do Discord",
     "client.module.discordPresence.desc": "Mostra a sua sessão atual do Latite Client no Discord.",
     "client.module.debugInfo.name": "Informações de depuração do Java",

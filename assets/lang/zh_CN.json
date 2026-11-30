@@ -321,7 +321,7 @@
     "client.module.movableScoreboard.name": "可移动记分板",
     "client.module.movableScoreboard.desc": "使记分板可移动。",
     "client.module.commandShortcuts.name": "命令快捷键",
-    "client.module.commandShortcuts.desc": "例如 /gmc: /gms: 等命令的快捷方式。",
+    "client.module.commandShortcuts.desc": "Bind commands or chat messages to their own keys without opening chat.",
     "client.module.discordPresence.name": "Discord 状态",
     "client.module.discordPresence.desc": "在Discord中显示您当前的Latite客户端会话。",
     "client.module.debugInfo.name": "Java 调试信息",

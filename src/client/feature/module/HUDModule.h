@@ -71,6 +71,10 @@ public:
     void afterLoadConfig() override;
     void loadStoredPosition();
     void storePos(Vec2 const& ss);
+    // Fresh configs start at the default 0.5/0.5 position. Once the module has
+    // rendered and its size is known, shift it so the module itself is centred
+    // rather than its top-left corner.
+    void applyPendingCenter();
 
     void setPos(Vec2 newPos) { rect.setPos(newPos); }
 
@@ -90,7 +94,8 @@ public:
 
 protected:
     d2d::Rect rect = {};
-    ValueType storedPos = Vec2Value();
+    ValueType storedPos = Vec2Value(0.5f, 0.5f);
+    bool centerPending = false;
     ValueType scale = FloatValue(1.f);
     ValueType sizeX = FloatValue(1.f);
     ValueType sizeY = FloatValue(1.f);

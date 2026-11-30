@@ -321,7 +321,7 @@
     "client.module.movableScoreboard.name": "可移動記分闆",
     "client.module.movableScoreboard.desc": "使記分闆可移動。",
     "client.module.commandShortcuts.name": "命令快捷鍵",
-    "client.module.commandShortcuts.desc": "例如 /gmc: /gms: 等命令的捷徑。",
+    "client.module.commandShortcuts.desc": "Bind commands or chat messages to their own keys without opening chat.",
     "client.module.discordPresence.name": "Discord 狀態",
     "client.module.discordPresence.desc": "在 Discord 中顯示您目前的 Latite 客戶端工作階段。",
     "client.module.debugInfo.name": "Java 調試信息",

@@ -321,7 +321,7 @@
     "client.module.movableScoreboard.name": "Перемещаемый счёт",
     "client.module.movableScoreboard.desc": "Делает таблицу счёта перемещаемой.",
     "client.module.commandShortcuts.name": "Ярлыки команд",
-    "client.module.commandShortcuts.desc": "Ярлыки для команд, таких как /gmc, /gms и т.д.",
+    "client.module.commandShortcuts.desc": "Bind commands or chat messages to their own keys without opening chat.",
     "client.module.discordPresence.name": "Статус Discord",
     "client.module.discordPresence.desc": "Отображает текущую сессию Latite Client в Discord.",
     "client.module.debugInfo.name": "Экран отладки Java",

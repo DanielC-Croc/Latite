@@ -21,10 +21,6 @@ class ShulkerPreview : public Module {
 public:
     inline static ShulkerPreview* instance = nullptr;
 
-    // Vaulted: the class, settings and config stay registered so the work is
-    // not lost, but every entry point returns immediately. Nothing renders.
-    static constexpr bool vaulted = true;
-
     ShulkerPreview();
     ~ShulkerPreview() override;
 
@@ -44,6 +40,7 @@ private:
     // (three consecutive SlotData records, a time_point and a fourth SlotData).
     std::size_t findHoveredRecord(void* controller);
     SDK::ItemStackBase* hoveredSlotStack();
+    SDK::ItemStackBase* hoveredSlotStackSafe();
     bool isShulker(SDK::ItemStackBase* stack) const;
     std::vector<ContentItem> readContents(SDK::ItemStackBase* stack, std::wstring& emptyReason);
     void drawPreview(Event& ev, std::vector<ContentItem> const& items, float panelX, float panelY);
@@ -56,6 +53,19 @@ private:
     std::chrono::steady_clock::time_point cachedAt {};
     std::vector<ContentItem> cachedContents;
     std::wstring cachedEmptyReason;
+    std::size_t lastNbtLength = 0;
+    std::string lastNbt;
+    int lastTagIdSlot = -1;
+    int lastTagStringSlot = -1;
+    int lastTagOffset = -1;
+    std::string lastTagProbe;
+
+    // The overlay ignores a controller it has not seen render recently, so a
+    // closed screen cannot leave a dangling pointer behind.
+    std::chrono::steady_clock::time_point controllerSeenAt {};
+    std::string lastScreenName;
+    std::vector<std::wstring> debugLines;
 
     ValueType showCounts = BoolValue(true);
+    ValueType showDebug = BoolValue(false);
 };

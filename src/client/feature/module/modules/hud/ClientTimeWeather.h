@@ -1,8 +1,8 @@
 #pragma once
 #include "../../HUDModule.h"
 
-// Shows the computer's local time alongside the current in-game weather, or
-// forced values when Force Client is on.
+// Shows the computer's local time alongside the current in-game weather, or a
+// forced time when Force Client is on.
 class ClientTimeWeather : public HUDModule {
 public:
     ClientTimeWeather();
@@ -11,7 +11,6 @@ public:
 
 private:
     void onTime(Event& ev);
-    void onWeather(Event& ev);
     void onFogColor(Event& ev);
 
     ValueType plate = BoolValue(true);
@@ -26,11 +25,10 @@ private:
     ValueType showTime = BoolValue(true);
     ValueType showWeather = BoolValue(true);
 
-    // Force Client: display these values instead of the real ones and apply
-    // them to the game through the time/weather hooks.
+    // Force Client: display this time instead of the real one and apply it to
+    // the game through the time hook.
     ValueType force = BoolValue(false);
     ValueType forcedHour = FloatValue(12.f);
-    EnumData forcedWeather;
 
     // Optional fog/sky colour override, independent of Force Client.
     ValueType setFogColor = BoolValue(false);

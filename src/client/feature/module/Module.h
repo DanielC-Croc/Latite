@@ -14,7 +14,9 @@ public:
         GAME,
         HUD,
         GAMEHUD,
-        SCRIPT
+        SCRIPT,
+        DEVELOPMENT,
+        NOT_WORKING
     };
 
     inline static constexpr int nokeybind = 1;
@@ -94,6 +96,14 @@ public:
     [[nodiscard]] bool isTextual() const { return textual; };
     [[nodiscard]] bool isVisible() const { return visible; };
     [[nodiscard]] bool isBlocked() const { return blocked; };
+    // Marks a known-broken module. It is filed under Modules -> NOT WORKING
+    // instead of Modules -> Testing, and the ClickGUI paints a yellow
+    // "* NOT WORKING" badge next to its name.
+    void markNotWorking() {
+        notWorking = true;
+        category = NOT_WORKING;
+    }
+    [[nodiscard]] bool isNotWorking() const { return notWorking; }
 
     virtual bool forceMinecraftRenderer() { return false; };
     virtual void afterLoadConfig() {}
@@ -194,6 +204,7 @@ protected:
     bool hud = false;
     bool textual = false;
     bool blocked = false;
+    bool notWorking = false;
     Category category;
 
 private:

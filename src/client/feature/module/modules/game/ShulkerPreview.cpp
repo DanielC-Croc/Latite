@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdint>
+#include <cstring>
 #include <string_view>
 
 namespace {
@@ -58,6 +60,38 @@ std::string lower(std::string text) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     }
     return text;
+}
+
+bool containsNoCase(std::string_view text, std::string_view needle) {
+    if (needle.empty() || text.size() < needle.size()) return false;
+
+    auto lowerChar = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+
+    for (std::size_t i = 0; i + needle.size() <= text.size(); ++i) {
+        bool match = true;
+        for (std::size_t j = 0; j < needle.size(); ++j) {
+            if (lowerChar(text[i + j]) != lowerChar(needle[j])) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return true;
+    }
+    return false;
+}
+
+// Only screens that own item slots have a ContainerScreenController worth
+// reading. HUD, chat and toast layers render through their own ScreenView and
+// must not overwrite the controller we keep.
+bool isContainerScreenName(std::string const& name) {
+    const std::string n = lower(name);
+    static constexpr std::string_view terms[] { "container", "inventory", "chest",     "shulker", "barrel",
+                                                "hopper",    "furnace",   "crafting",  "anvil",   "beacon",
+                                                "dispenser", "dropper",   "smithing",  "brew",    "creative" };
+    for (auto term : terms) {
+        if (n.find(term) != std::string::npos) return true;
+    }
+    return false;
 }
 
 bool endsWith(std::string const& text, std::string_view suffix) {
@@ -173,6 +207,18 @@ std::string_view valueForKey(std::string_view compound, std::string_view key) {
     std::size_t pos = 0;
     while ((pos = compound.find(key, pos)) != std::string_view::npos) {
         std::size_t after = pos + key.size();
+
+        // Match the key as a whole word so "Name" cannot hit "CustomName".
+        if (pos > 0) {
+            const char before = compound[pos - 1];
+            const bool wordChar = (before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z') ||
+                                  (before >= '0' && before <= '9') || before == '_';
+            if (wordChar) {
+                pos = after;
+                continue;
+            }
+        }
+
         std::size_t i = after;
         while (i < compound.size() && isSpace(compound[i])) ++i;
         if (i < compound.size() && (compound[i] == '"' || compound[i] == '\'')) ++i;
@@ -220,12 +266,209 @@ std::string shortItemName(std::string name) {
         out += c;
     }
     for (char& c : out) {
-        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'A' + 'a' + 0);
-    }
-    for (char& c : out) {
         if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
     }
     return out;
+}
+
+void drawDebugPanel(std::vector<std::wstring> const& lines) {
+    if (lines.empty()) return;
+
+    constexpr float size = 13.f;
+    constexpr float lineHeight = 16.f;
+    constexpr float pad = 5.f;
+
+    D2DUtil dc;
+    float width = 0.f;
+    for (auto const& line : lines) {
+        width = (std::max)(width, dc.getTextSize(line, Renderer::FontSelection::PrimaryRegular, size, false).x);
+    }
+
+    const d2d::Rect box { 8.f, 8.f, 8.f + width + pad * 2.f, 8.f + pad * 2.f + lineHeight * lines.size() };
+    dc.fillRoundedRectangle(box, d2d::Color(0.f, 0.f, 0.f, 0.75f), 4.f);
+
+    float y = box.top + pad;
+    for (auto const& line : lines) {
+        dc.drawText({ box.left + pad, y, box.right - pad, y + lineHeight }, line, d2d::Color(1.f, 1.f, 1.f, 1.f),
+                    Renderer::FontSelection::PrimaryRegular, size, DWRITE_TEXT_ALIGNMENT_LEADING,
+                    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
+        y += lineHeight;
+    }
+}
+
+// Follows a single jump thunk if MSVC wrapped the virtual's target.
+const unsigned char* resolveTagThunk(const unsigned char* code) {
+    if (!code || IsBadReadPtr(code, 8)) return nullptr;
+    if (code[0] == 0xE9) {
+        int32_t rel = 0;
+        std::memcpy(&rel, code + 1, sizeof(rel));
+        const unsigned char* target = code + 5 + rel;
+        if (!IsBadReadPtr(target, 8)) return target;
+    }
+    return code;
+}
+
+// CompoundTag::getId returns Tag::Type::Compound (0xA) and compiles to
+// "mov al, 0Ah; ret" (or "mov eax, 0Ah; ret"). Finding that constant in the
+// vtable gives the real getId slot for this game build, and by the Tag vtable
+// order toString is the slot right before it. Slot numbers are not assumed:
+// 1.26.65 does not match the client headers we have for 1.26.5x, where slot 5
+// returned a size summary ("1 entries") instead of SNBT.
+int findTagIdSlot(void* tag) {
+    if (!tag || IsBadReadPtr(tag, sizeof(void*))) return -1;
+    auto* vtable = *reinterpret_cast<void***>(tag);
+    if (!vtable || IsBadReadPtr(vtable, 14 * sizeof(void*))) return -1;
+
+    for (int slot = 2; slot < 12; ++slot) {
+        const auto* code = resolveTagThunk(reinterpret_cast<const unsigned char*>(vtable[slot]));
+        if (!code || IsBadReadPtr(code, 6)) continue;
+
+        if (code[0] == 0xB0 && code[1] == 0x0A) return slot;                                            // mov al,0Ah
+        if (code[0] == 0xB8 && code[1] == 0x0A && code[2] == 0 && code[3] == 0) return slot;             // mov eax,0Ah
+    }
+    return -1;
+}
+
+bool readStdString(char* p, std::string& out) {
+    if (IsBadReadPtr(p, 0x20)) return false;
+
+    const std::size_t size = *reinterpret_cast<std::size_t*>(p + 0x10);
+    const std::size_t capacity = *reinterpret_cast<std::size_t*>(p + 0x18);
+    if (size == 0 || size > 64 || capacity < size) return false;
+
+    const char* data = *reinterpret_cast<const char**>(p);
+    if (!data || IsBadReadPtr(data, size)) return false;
+
+    for (std::size_t i = 0; i < size; ++i) {
+        const char c = data[i];
+        if (c < 0x20 || c > 0x7E) return false;
+    }
+
+    out.assign(data, size);
+    return true;
+}
+
+// CompoundTag stores its children in an MSVC std::map at +0x8 (vtable first).
+// Walk it without calling a single virtual: if a node key is the one we want,
+// the object really is a compound tag and its vtable can be trusted afterwards.
+bool compoundHasKey(void* tag, std::string_view wanted) {
+    if (!tag || IsBadReadPtr(tag, 0x18)) return false;
+
+    const std::size_t count = *reinterpret_cast<std::size_t*>(reinterpret_cast<char*>(tag) + 0x10);
+    if (count == 0 || count > 64) return false;
+
+    auto* head = *reinterpret_cast<char**>(reinterpret_cast<char*>(tag) + 0x8);
+    if (!head || IsBadReadPtr(head, 0x20)) return false;
+
+    auto* node = *reinterpret_cast<char**>(head);
+    for (std::size_t n = 0; n < 64; ++n) {
+        if (!node || node == head || IsBadReadPtr(node, 0x40)) return false;
+
+        std::string key;
+        if (readStdString(node + 0x20, key) && key == wanted) return true;
+
+        auto* right = *reinterpret_cast<char**>(node + 0x10);
+        if (right && right != head) {
+            auto* leftmost = *reinterpret_cast<char**>(right);
+            node = (leftmost && leftmost != head) ? leftmost : right;
+            continue;
+        }
+
+        auto* parent = *reinterpret_cast<char**>(node + 0x8);
+        while (parent && parent != head && node == *reinterpret_cast<char**>(parent + 0x10)) {
+            node = parent;
+            parent = *reinterpret_cast<char**>(parent + 0x8);
+        }
+        node = parent;
+    }
+
+    return false;
+}
+
+bool callToStringRaw(void* tag, int slot, void* outBuffer) {
+    __try {
+        auto* vtable = *reinterpret_cast<void***>(tag);
+        // MSVC returns std::string through a hidden pointer: RCX is the result
+        // buffer and RDX is `this`, exactly matching this signature.
+        auto toString = reinterpret_cast<void (*)(void*, void*)>(vtable[slot]);
+        toString(outBuffer, tag);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+std::string callToString(void* tag, int slot) {
+    std::string out;
+    if (!callToStringRaw(tag, slot, &out)) return {};
+    return out;
+}
+
+// Read-only summary of what sits at a candidate pointer, used when no offset
+// yields a tag so the next build can be aimed at the real field.
+std::string describeTagAt(void* tag) {
+    if (!tag) return "null";
+    if (IsBadReadPtr(tag, 0x18)) return "unreadable";
+
+    const std::size_t count = *reinterpret_cast<std::size_t*>(reinterpret_cast<char*>(tag) + 0x10);
+    auto* head = *reinterpret_cast<char**>(reinterpret_cast<char*>(tag) + 0x8);
+
+    std::string key;
+    if (head && !IsBadReadPtr(head, 0x20)) {
+        auto* node = *reinterpret_cast<char**>(head);
+        if (node && node != head && !IsBadReadPtr(node, 0x40) && readStdString(node + 0x20, key)) {
+            return "map '" + key + "' x" + std::to_string(count);
+        }
+    }
+    return "not a map";
+}
+
+struct TagRead {
+    std::string text;
+    std::string probe;
+    int offset = -1;
+    int idSlot = -1;
+    int stringSlot = -1;
+};
+
+// The user data field is a unique_ptr<CompoundTag> at 0x10 in the headers we
+// have, but 1.26.65 returns a coherent "1 entries" string from that object's
+// slot 5, which is not SNBT, so the field may have moved. Try the neighbouring
+// pointer slots and accept only an object that structurally holds an Items map.
+TagRead readItemTag(SDK::ItemStackBase* stack) {
+    TagRead result;
+    if (!stack || IsBadReadPtr(stack, 0x28)) return result;
+
+    auto* base = reinterpret_cast<char*>(stack);
+    constexpr int offsets[] { 0x10, 0x18, 0x20 };
+
+    for (const int offset : offsets) {
+        if (IsBadReadPtr(base + offset, sizeof(void*))) continue;
+
+        void* tag = *reinterpret_cast<void**>(base + offset);
+        if (!result.probe.empty()) result.probe += " | ";
+        result.probe += std::to_string(offset) + ": " + describeTagAt(tag);
+
+        if (!tag || !compoundHasKey(tag, "Items")) continue;
+
+        const int idSlot = findTagIdSlot(tag);
+        if (idSlot <= 1) continue;
+
+        auto* vtable = *reinterpret_cast<void***>(tag);
+        auto getId = reinterpret_cast<unsigned char (*)(void*)>(vtable[idSlot]);
+        if (getId(tag) != 0x0A) continue;
+
+        std::string text = callToString(tag, idSlot - 1);
+        if (text.size() < 2 || text.front() != '{') continue;
+
+        result.text = std::move(text);
+        result.offset = offset;
+        result.idSlot = idSlot;
+        result.stringSlot = idSlot - 1;
+        return result;
+    }
+
+    return result;
 }
 
 bool validSlotRecord(char* p) {
@@ -233,14 +476,17 @@ bool validSlotRecord(char* p) {
 
     auto& collection = *reinterpret_cast<std::string*>(p);
     const std::size_t size = collection.size();
-    if (size > 32) return false;
-    if (size > 15 && IsBadReadPtr(collection.data(), size)) return false;
+    // Collection names are plain identifiers, but accept any printable text so
+    // a screen with a decorated name does not reject the whole landmark.
+    if (size > 40) return false;
+    // Check the buffer for every non-empty string, not only heap ones: a garbage
+    // record can have a small size with a bogus pointer, and copying it later
+    // would fault.
+    if (size > 0 && IsBadReadPtr(collection.data(), size)) return false;
 
     for (std::size_t i = 0; i < size; ++i) {
         const char c = collection[i];
-        const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == ':' || c == '.' ||
-                        c == '-';
-        if (!ok) return false;
+        if (c < 0x20 || c > 0x7E) return false;
     }
 
     const int index = *reinterpret_cast<int*>(p + indexWithinSlot);
@@ -250,13 +496,14 @@ bool validSlotRecord(char* p) {
 
 ShulkerPreview::ShulkerPreview()
     : Module("shulkerpreview", L"Shulker Preview", L"Shows the contents of the hovered shulker box.",
-             Module::GAME) {
+             Module::DEVELOPMENT) {
     instance = this;
-    // Vaulted modules are not listed in the ClickGUI at all.
-    visible = false;
+    markNotWorking();
     Eventing::get().listen<RenderLayerEvent, &ShulkerPreview::onRenderLayer>(this, 5, true);
     Eventing::get().listen<RenderOverlayEvent, &ShulkerPreview::onRenderOverlay>(this, 5, true);
     addSetting("counts", L"Show stack counts", L"Draw the item count in each occupied slot.", showCounts);
+    addSetting("debug", L"Debug info",
+               L"Draw the hover lookup stages on screen, for troubleshooting a missing preview.", showDebug);
 }
 
 ShulkerPreview::~ShulkerPreview() {
@@ -270,11 +517,20 @@ void ShulkerPreview::onDisable() {
     cachedStack = nullptr;
     cachedContents.clear();
     cachedEmptyReason.clear();
+    lastScreenName.clear();
+    debugLines.clear();
+    lastNbtLength = 0;
+    lastNbt.clear();
+    controllerSeenAt = {};
 }
 
 std::size_t ShulkerPreview::findHoveredRecord(void* controller) {
     if (!controller) return std::string::npos;
 
+    // Reading unverified game memory can fault; treat any exception as "no
+    // hover" instead of taking the game down. The loop body holds no objects
+    // with destructors so this compiles with SEH.
+    __try {
     for (std::size_t offset = 0; offset + groupSpan < 0x2000; offset += 8) {
         auto* base = reinterpret_cast<char*>(controller) + offset;
         if (IsBadReadPtr(base, groupSpan)) break;
@@ -295,35 +551,78 @@ std::size_t ShulkerPreview::findHoveredRecord(void* controller) {
         const auto pointerMoved = static_cast<unsigned char>(base[0xB8]);
         if (showHover > 1 || suppressed > 1 || skipNext > 1 || pointerMoved > 1) continue;
 
+        // An empty hovered record is not a real hover, and an all-zero region
+        // would otherwise satisfy every check above. Requiring a player
+        // collection makes the populated hover the only thing that matches.
+        auto& hovered = *reinterpret_cast<std::string*>(base + hoveredWithinGroup);
+        const std::size_t hoveredSize = hovered.size();
+        if (hoveredSize == 0 || hoveredSize > 40) continue;
+        if (IsBadReadPtr(hovered.data(), hoveredSize)) continue;
+
+        // Compare as a view so no std::string is constructed from game memory.
+        const std::string_view hoveredText(hovered.data(), hoveredSize);
+        if (!containsNoCase(hoveredText, "hotbar") && !containsNoCase(hoveredText, "inventory")) {
+            continue;
+        }
+
         return offset + hoveredWithinGroup;
+    }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return std::string::npos;
     }
 
     return std::string::npos;
 }
 
-SDK::ItemStackBase* ShulkerPreview::hoveredSlotStack() {
-    if (!lastController) return nullptr;
-
-    if (offsetController != lastController) {
-        offsetController = lastController;
-        hoveredRecord = findHoveredRecord(lastController);
+SDK::ItemStackBase* ShulkerPreview::hoveredSlotStackSafe() {
+    // Any fault while walking game memory must not take the game down.
+    __try {
+        return hoveredSlotStack();
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
     }
-    if (hoveredRecord == std::string::npos) return nullptr;
+}
+
+SDK::ItemStackBase* ShulkerPreview::hoveredSlotStack() {
+    const bool debug = std::get<BoolValue>(showDebug);
+
+    if (!lastController) {
+        if (debug) debugLines.push_back(L"record: no controller");
+        return nullptr;
+    }
+
+    // The landmark only matches while a slot is actually hovered, so a failed
+    // scan has to be retried every frame instead of being cached.
+    if (offsetController != lastController) {
+        hoveredRecord = findHoveredRecord(lastController);
+        offsetController = hoveredRecord == std::string::npos ? nullptr : lastController;
+    }
+    if (hoveredRecord == std::string::npos) {
+        if (debug) debugLines.push_back(L"record: not found");
+        return nullptr;
+    }
 
     auto* record = reinterpret_cast<char*>(lastController) + hoveredRecord;
     if (IsBadReadPtr(record, slotRecordSize)) {
         hoveredRecord = std::string::npos;
         offsetController = nullptr;
+        if (debug) debugLines.push_back(L"record: unreadable");
         return nullptr;
     }
 
     auto& collection = *reinterpret_cast<std::string*>(record);
     const std::size_t size = collection.size();
-    if (size == 0 || size > 32) return nullptr;
-    if (size > 15 && IsBadReadPtr(collection.data(), size)) return nullptr;
+    if (size == 0 || size > 40) {
+        if (debug) debugLines.push_back(L"record: bad collection");
+        return nullptr;
+    }
+    if (IsBadReadPtr(collection.data(), size)) return nullptr;
 
     const int index = *reinterpret_cast<int*>(record + indexWithinSlot);
-    if (index < 0) return nullptr;
+    if (index < 0) {
+        if (debug) debugLines.push_back(L"record: no hovered index");
+        return nullptr;
+    }
 
     SDK::Player* player = SDK::ClientInstance::get()->getLocalPlayer();
     if (!player || !player->supplies || !player->supplies->inventory) return nullptr;
@@ -333,24 +632,42 @@ SDK::ItemStackBase* ShulkerPreview::hoveredSlotStack() {
     if (name.find("hotbar") != std::string::npos) {
         inventoryIndex = index;
     } else if (name.find("inventory") != std::string::npos) {
-        // The UI addresses the player inventory container directly, so 9-35
-        // are the main slots; accept the 0-26 form as well.
-        inventoryIndex = index >= 9 ? index : 9 + index;
+        // The inventory_items collection numbers the 27 main slots 0-26; the
+        // player inventory container holds them at 9-35 (0-8 are the hotbar).
+        inventoryIndex = 9 + index;
     } else {
+        if (debug) debugLines.push_back(L"slot: " + util::StrToWStr(name) + L" (unsupported collection)");
         return nullptr;
+    }
+
+    if (debug) {
+        debugLines.push_back(L"slot: " + util::StrToWStr(name) + L"[" + std::to_wstring(index) + L"] -> " +
+                             std::to_wstring(inventoryIndex));
     }
 
     if (inventoryIndex < 0 || inventoryIndex >= 36) return nullptr;
 
     SDK::ItemStack* stack = player->supplies->inventory->getItem(inventoryIndex);
+
+    if (debug) {
+        SDK::Item* item = hasItem(stack) ? stack->getItem() : nullptr;
+        debugLines.push_back(item ? L"item: " + util::StrToWStr(lower(item->id.getString())) : L"item: empty");
+    }
+
     return hasItem(stack) ? stack : nullptr;
 }
 
 bool ShulkerPreview::isShulker(SDK::ItemStackBase* stack) const {
     if (!hasItem(stack)) return false;
 
+    // Bedrock names every shulker box <colour>_shulker_box (and the plain one
+    // shulker_box), so the suffix identifies them all. The short id is the
+    // field other modules already read successfully; namespacedId is only a
+    // fallback in case the id string is not populated yet.
     if (SDK::Item* item = stack->getItem()) {
-        return endsWith(item->namespacedId.getString(), "shulker_box");
+        const std::string id = lower(item->id.getString());
+        if (!id.empty()) return endsWith(id, "shulker_box");
+        return endsWith(lower(item->namespacedId.getString()), "shulker_box");
     }
     return false;
 }
@@ -359,11 +676,19 @@ std::vector<ShulkerPreview::ContentItem> ShulkerPreview::readContents(SDK::ItemS
                                                                       std::wstring& emptyReason) {
     std::vector<ContentItem> items;
     emptyReason = L"no tag";
+    lastNbtLength = 0;
+    lastNbt.clear();
 
-    if (!hasItem(stack) || !stack->tag) return items;
-    if (IsBadReadPtr(stack->tag.get(), sizeof(void*))) return items;
+    if (!hasItem(stack)) return items;
 
-    const std::string nbt = stack->tag->toString();
+    const TagRead tag = readItemTag(stack);
+    lastTagIdSlot = tag.idSlot;
+    lastTagStringSlot = tag.stringSlot;
+    lastTagOffset = tag.offset;
+    lastTagProbe = tag.probe;
+    const std::string& nbt = tag.text;
+    lastNbtLength = nbt.size();
+    lastNbt = nbt;
     if (nbt.empty()) return items;
     if (nbt.size() > 256 * 1024) {
         emptyReason = L"NBT too large";
@@ -466,15 +791,26 @@ void ShulkerPreview::drawPreview(Event& evGeneric, std::vector<ContentItem> cons
 }
 
 void ShulkerPreview::onRenderLayer(Event& evGeneric) {
-    if (vaulted) return;
+    if (!isEnabled()) return;
 
     auto& ev = reinterpret_cast<RenderLayerEvent&>(evGeneric);
     SDK::ScreenView* view = ev.getScreenView();
-    lastController = view ? view->screenController : nullptr;
+    if (!view || !view->visualTree || !view->visualTree->rootControl) return;
+
+    // Every UI layer renders through its own ScreenView, so keep the controller
+    // of a screen that actually owns item slots only; otherwise this ends up
+    // pointing at whatever rendered last (HUD, chat, toasts).
+    const std::string& screenName = view->visualTree->rootControl->name;
+    if (!isContainerScreenName(screenName)) return;
+
+    lastController = view->screenController;
+    lastScreenName = screenName;
+    controllerSeenAt = std::chrono::steady_clock::now();
 }
 
 void ShulkerPreview::onRenderOverlay(Event& evGeneric) {
-    if (vaulted || !isEnabled()) return;
+    debugLines.clear();
+    if (!isEnabled()) return;
     if (Latite::get().getScreenManager().getActiveScreen().has_value()) return;
 
     SDK::ClientInstance* client = SDK::ClientInstance::get();
@@ -483,14 +819,52 @@ void ShulkerPreview::onRenderOverlay(Event& evGeneric) {
     SDK::GuiData* guiData = client->getGuiData();
     if (!guiData) return;
 
-    SDK::ItemStackBase* stack = hoveredSlotStack();
-    if (!hasItem(stack) || !isShulker(stack)) return;
-
+    const bool debug = std::get<BoolValue>(showDebug);
     const auto now = std::chrono::steady_clock::now();
+    const bool containerOpen =
+        lastController && now - controllerSeenAt <= std::chrono::milliseconds(150);
+
+    if (debug) {
+        debugLines.push_back(L"screen: " + util::StrToWStr(lastScreenName));
+        debugLines.push_back(containerOpen ? L"controller: live" : L"controller: stale/none");
+    }
+
+    if (!containerOpen) {
+        if (debug) drawDebugPanel(debugLines);
+        return;
+    }
+
+    SDK::ItemStackBase* stack = hoveredSlotStackSafe();
+    if (!hasItem(stack) || !isShulker(stack)) {
+        if (debug) {
+            if (hasItem(stack)) debugLines.push_back(L"not a shulker box");
+            drawDebugPanel(debugLines);
+        }
+        return;
+    }
+
     if (stack != cachedStack || now - cachedAt > std::chrono::milliseconds(200)) {
         cachedAt = now;
         cachedStack = stack;
         cachedContents = readContents(stack, cachedEmptyReason);
+    }
+
+    if (debug) {
+        debugLines.push_back(L"nbt: " + std::to_wstring(lastNbtLength) + L" bytes, " +
+                             std::to_wstring(cachedContents.size()) + L" items");
+        std::string raw = lastNbt;
+        for (char& c : raw) {
+            if (c < 0x20 || c > 0x7E) c = '?';
+        }
+        if (raw.size() > 110) raw.resize(110);
+        if (!raw.empty()) debugLines.push_back(L"nbt raw: " + util::StrToWStr(raw));
+        debugLines.push_back(L"tag: offset " + std::to_wstring(lastTagOffset) + L", id slot " +
+                             std::to_wstring(lastTagIdSlot) + L", string slot " +
+                             std::to_wstring(lastTagStringSlot));
+        if (lastTagOffset < 0 && !lastTagProbe.empty()) {
+            debugLines.push_back(L"tag probe: " + util::StrToWStr(lastTagProbe));
+        }
+        if (cachedContents.empty()) debugLines.push_back(L"reason: " + cachedEmptyReason);
     }
 
     const Vec2 mouse = client->cursorPos;
@@ -505,4 +879,6 @@ void ShulkerPreview::onRenderOverlay(Event& evGeneric) {
     panelY = std::clamp(panelY, 4.f, (std::max)(4.f, screen.y - panelHeight - 4.f));
 
     drawPreview(evGeneric, cachedContents, panelX, panelY);
+
+    if (debug) drawDebugPanel(debugLines);
 }

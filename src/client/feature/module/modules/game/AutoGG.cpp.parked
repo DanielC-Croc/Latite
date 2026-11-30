@@ -1,0 +1,92 @@
+#include "pch.h"
+#include "AutoGG.h"
+#include "client/event/events/ChatMessageEvent.h"
+#include "client/misc/ServerDetection.h"
+#include "mc/common/client/game/ClientInstance.h"
+#include "mc/common/client/player/LocalPlayer.h"
+#include "mc/common/network/MinecraftPackets.h"
+#include "mc/common/network/RemoteConnectorComposite.h"
+#include "mc/common/network/packet/TextPacket.h"
+#include "util/Util.h"
+
+#include <string>
+
+namespace {
+    std::string normalize(std::string text) {
+        std::string out;
+        out.reserve(text.size());
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            if (text[i] == '\xA7') {
+                ++i;
+                continue;
+            }
+            char c = text[i];
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            out.push_back(c);
+        }
+        return out;
+    }
+}
+
+AutoGG::AutoGG()
+    : Module("autogg", L"Auto GG", L"Sends a message when the game-over line appears.", Module::DEVELOPMENT) {
+    listen<ChatMessageEvent>(static_cast<EventListenerFunc>(&AutoGG::onChatMessage), true);
+
+    serverFilter.addEntry({ 0, L"All servers", L"Trigger on any server." });
+    serverFilter.addEntry({ 1, L"Hive", L"Only on The Hive." });
+    serverFilter.addEntry({ 2, L"CubeCraft", L"Only on CubeCraft." });
+    serverFilter.addEntry({ 3, L"Galaxite", L"Only on Galaxite." });
+    serverFilter.addEntry({ 4, L"Zeqa", L"Only on Zeqa." });
+
+    addEnumSetting("server", L"Server", L"Which server the trigger applies to.", serverFilter);
+    addSetting("trigger", L"Trigger text", L"Send the message when an incoming chat line contains this text.",
+               trigger);
+    addSetting("customMessage", L"Custom message", L"Send your own text instead of gg.", customMessage);
+
+    Setting::Condition customCondition("customMessage");
+    customCondition.hideWhenUnmet = false;
+    addSetting("message", L"Message", L"The text to send.", message, customCondition);
+
+    addSliderSetting("cooldown", L"Cooldown", L"Minimum seconds between two sends.", cooldown, FloatValue(1.f),
+                     FloatValue(60.f), FloatValue(1.f));
+}
+
+void AutoGG::onChatMessage(Event& evGeneric) {
+    auto& ev = reinterpret_cast<ChatMessageEvent&>(evGeneric);
+
+    const int serverIndex = serverFilter.getSelectedKey();
+    if (serverIndex > 0) {
+        const auto id = static_cast<ServerDetection::ServerId>(serverIndex - 1);
+        if (!ServerDetection::matches(SDK::RemoteConnectorComposite::getConnectionInfo(), id)) return;
+    }
+
+    const std::string needle = normalize(util::WStrToStr(std::get<TextValue>(trigger).str));
+    if (needle.empty()) return;
+
+    const std::string line = normalize(ev.getMessage());
+    if (line.find(needle) == std::string::npos) return;
+
+    const auto now = std::chrono::steady_clock::now();
+    const float wait = std::get<FloatValue>(cooldown);
+    if (lastSent.time_since_epoch().count() != 0 &&
+        std::chrono::duration<float>(now - lastSent).count() < wait) {
+        return;
+    }
+
+    SDK::ClientInstance* client = SDK::ClientInstance::get();
+    if (!client) return;
+
+    SDK::LocalPlayer* player = client->getLocalPlayer();
+    if (!player || !player->packetSender) return;
+
+    std::shared_ptr<SDK::Packet> packet = SDK::MinecraftPackets::createPacket(SDK::PacketID::TEXT);
+    if (!packet) return;
+
+    auto* text = reinterpret_cast<SDK::TextPacket*>(packet.get());
+    const std::wstring& configured = std::get<TextValue>(message).str;
+    const bool custom = std::get<BoolValue>(customMessage).value;
+    text->chat(custom && !configured.empty() ? util::WStrToStr(configured) : "gg");
+
+    player->packetSender->sendToServer(packet.get());
+    lastSent = now;
+}

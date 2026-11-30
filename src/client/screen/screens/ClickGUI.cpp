@@ -9,16 +9,25 @@
 #include "client/event/events/CharEvent.h"
 #include "client/render/Renderer.h"
 #include "client/Latite.h"
+#include "client/misc/InFlight.h"
 #include "client/feature/module/Module.h"
 #include "client/feature/module/ModuleManager.h"
+#include "client/feature/module/modules/misc/CommandShortcuts.h"
 #include "client/feature/module/HUDModule.h"
 #include "util/DrawContext.h"
 #include "../../render/asset/Assets.h"
 #include "client/config/ConfigManager.h"
+#include "client/script/PluginManager.h"
+#include "util/Util.h"
+
+#include <filesystem>
+#include <shellapi.h>
+#include <thread>
 
 #include "../ScreenManager.h"
 
 #include <type_traits>
+#include <cwchar>
 #include <cwctype>
 #include <cmath>
 
@@ -91,7 +100,8 @@ ClickGUI::ClickGUI() {
 
     // Restore the last selected node, falling back to the first module group.
     const auto saved = util::WStrToStr(Latite::get().getLastNode());
-    if (!saved.empty() && findNode(tree, saved)) {
+    auto* savedNode = saved.empty() ? nullptr : findNode(tree, saved);
+    if (savedNode && !isNodeHidden(*savedNode)) {
         selectNode(saved);
     } else {
         selectNode("modules.game");
@@ -114,8 +124,25 @@ void ClickGUI::buildTree() {
     modules.id = "modules";
     modules.label = L"Modules";
     modules.children.push_back({ "modules.game", L"Game", NodeKind::ModuleGroup, Module::GAME });
+    modules.children.push_back({ "modules.development", L"Testing", NodeKind::ModuleGroup, Module::DEVELOPMENT });
+    {
+        // Broken development leftovers get their own opt-in tab so the Testing
+        // list stays readable. It is skipped entirely while the setting is off.
+        GuiNode notWorking;
+        notWorking.id = "modules.notworking";
+        notWorking.label = L"NOT WORKING";
+        notWorking.kind = NodeKind::ModuleGroup;
+        notWorking.category = Module::NOT_WORKING;
+        notWorking.requiresNotWorkingTab = true;
+        modules.children.push_back(std::move(notWorking));
+    }
     modules.children.push_back({ "modules.hud", L"HUD", NodeKind::ModuleGroup, Module::HUD });
     modules.children.push_back({ "modules.script", L"Scripts", NodeKind::ModuleGroup, Module::SCRIPT });
+
+    GuiNode plugins;
+    plugins.id = "plugins";
+    plugins.label = L"Plugins";
+    plugins.kind = NodeKind::Plugins;
 
     GuiNode config;
     config.id = "config";
@@ -144,13 +171,30 @@ void ClickGUI::buildTree() {
     addMenuPage("config.menu.layout", L"Layout", "Menu Layout");
     config.children.push_back(std::move(menu));
 
+    GuiNode logs;
+    logs.id = "logs";
+    logs.label = L"Logs";
+    auto addLogPage = [&](const char* id, const wchar_t* label, const char* folder) {
+        GuiNode page;
+        page.id = id;
+        page.label = label;
+        page.kind = NodeKind::LogFileList;
+        page.logFolder = folder;
+        logs.children.push_back(std::move(page));
+    };
+    addLogPage("logs.deaths", L"Death Logs", "Deaths");
+    addLogPage("logs.messages", L"Message Logs", "ChatLogs");
+    addLogPage("logs.players", L"Player Logs", "PlayerLogs");
+
     GuiNode hud;
     hud.id = "hud";
     hud.label = L"HUD";
     hud.children.push_back({ "hud.elements", L"HUD Elements", NodeKind::HudGroup, Module::GAME });
 
     tree.push_back(std::move(modules));
+    tree.push_back(std::move(plugins));
     tree.push_back(std::move(config));
+    tree.push_back(std::move(logs));
     tree.push_back(std::move(hud));
 }
 
@@ -167,8 +211,13 @@ ClickGUI::GuiNode* ClickGUI::selectedNode() {
     return findNode(tree, selectedNodeId);
 }
 
+bool ClickGUI::isNodeHidden(GuiNode const& node) const {
+    return node.requiresNotWorkingTab && !Latite::get().isNotWorkingTabEnabled();
+}
+
 void ClickGUI::selectNode(std::string const& id) {
     if (selectedNodeId == id) return;
+    if (auto* node = findNode(tree, id); node && isNodeHidden(*node)) return;
     selectedNodeId = id;
     contentAnim = 0.f;
     scroll = 0.f;
@@ -185,7 +234,7 @@ void ClickGUI::rebuildFlatNodes() {
     std::function<void(std::vector<GuiNode> const&)> walk = [&](std::vector<GuiNode> const& nodes) {
         for (auto const& node : nodes) {
             if (node.children.empty()) {
-                flatNodeIds.push_back(node.id);
+                if (!isNodeHidden(node)) flatNodeIds.push_back(node.id);
             } else if (node.expanded) {
                 walk(node.children);
             }
@@ -196,6 +245,10 @@ void ClickGUI::rebuildFlatNodes() {
 
 std::string ClickGUI::nodeIdForCategory(Module::Category category) const {
     switch (category) {
+    case Module::DEVELOPMENT:
+        return "modules.development";
+    case Module::NOT_WORKING:
+        return "modules.notworking";
     case Module::HUD:
     case Module::GAMEHUD:
         return "modules.hud";
@@ -222,7 +275,8 @@ std::vector<ClickGUI::GuiItem> ClickGUI::itemsFor(GuiNode& node) {
         break;
     case NodeKind::HudGroup:
         Latite::getModuleManager().forEach([&](std::shared_ptr<Module> mod) {
-            if (mod->isVisible() && mod->isHud()) {
+            if (mod->isVisible() && mod->isHud() && mod->getCategory() != Module::DEVELOPMENT &&
+                mod->getCategory() != Module::NOT_WORKING) {
                 GuiItem item;
                 item.mod = mod.get();
                 items.push_back(std::move(item));
@@ -253,7 +307,9 @@ std::vector<ClickGUI::GuiItem> ClickGUI::itemsFor(GuiNode& node) {
             });
         }
         break;
+    case NodeKind::Plugins:
     case NodeKind::Profiles:
+    case NodeKind::LogFileList:
     case NodeKind::Folder:
     default:
         break;
@@ -353,7 +409,12 @@ void ClickGUI::renderTreeNode(D2DUtil& dc, GuiNode& node, int depth, float& y, d
     // Children slide during expand/collapse and are visually clipped. Do not
     // let their hitboxes extend outside that clip, or a click on a parent row
     // can land on an invisible child and change the selected page.
-    const bool pointerVisible = !hitClip || hitClip->contains(cursorPos);
+    // Also require the cursor to be inside the panel itself, so rows that
+    // scrolled out of the sidebar cannot be clicked through their parent's
+    // clip rectangle.
+    const bool pointerVisible =
+        (!hitClip || hitClip->contains(cursorPos)) && cursorPos.y >= sidebar.top &&
+        cursorPos.y <= sidebar.bottom;
     const bool hovered = pointerVisible && row.contains(cursorPos);
     const float round = px(style.controlRadius);
 
@@ -425,6 +486,7 @@ void ClickGUI::renderTreeNode(D2DUtil& dc, GuiNode& node, int depth, float& y, d
                                     D2D1_ANTIALIAS_MODE_ALIASED);
         float childY = clipTop - blockHeight * (1.f - expand);
         for (auto& child : node.children) {
+            if (isNodeHidden(child)) continue;
             renderTreeNode(dc, child, depth + 1, childY, sidebar, rowHeight, indent, cursorPos, childClip);
         }
         dc.ctx->PopAxisAlignedClip();
@@ -433,12 +495,24 @@ void ClickGUI::renderTreeNode(D2DUtil& dc, GuiNode& node, int depth, float& y, d
     y += blockHeight * expand;
 }
 
+float ClickGUI::treeContentHeight(GuiNode& node, float rowHeight) const {
+    const float gap = px(GuiTheme::spaceXs);
+    float height = rowHeight + gap;
+    if (node.children.empty()) return height;
+
+    const auto it = nodeExpandAnim.find(node.id);
+    const float expand = it == nodeExpandAnim.end() ? (node.expanded ? 1.f : 0.f) : it->second;
+    height += subtreeHeight(node, rowHeight) * expand;
+    return height;
+}
+
 float ClickGUI::subtreeHeight(GuiNode& node, float rowHeight) const {
     if (node.children.empty()) return 0.f;
 
     const float gap = px(GuiTheme::spaceXs);
     float height = gap;
     for (auto& child : node.children) {
+        if (isNodeHidden(child)) continue;
         height += rowHeight + gap;
         if (!child.children.empty()) {
             const auto it = nodeExpandAnim.find(child.id);
@@ -459,7 +533,7 @@ bool ClickGUI::nodeContains(GuiNode const& node, std::string const& id) {
 
 std::string ClickGUI::firstVisibleLeaf(std::vector<GuiNode>& nodes) {
     for (auto& node : nodes) {
-        if (node.children.empty()) return node.id;
+        if (node.children.empty()) return isNodeHidden(node) ? std::string {} : node.id;
         if (!node.expanded) continue;
         auto found = firstVisibleLeaf(node.children);
         if (!found.empty()) return found;
@@ -583,6 +657,171 @@ bool isVisualSetting(Setting& set) {
 }
 }
 
+float ClickGUI::drawCommandShortcutRows(D2DUtil& dc, CommandShortcuts* mod, float left, float right, float y,
+                                        Vec2 const& cursorPos) {
+    if (!mod) return y;
+
+    const float gap = px(5.f);
+    const float rowHeight = px(27.f);
+    const float iconSize = px(22.f);
+    const float keyWidth = px(64.f);
+    const float round = px(style.controlRadius);
+    const float commandWidth = std::max(px(70.f), (right - left) - keyWidth - iconSize * 2.f - gap * 3.f);
+
+    const size_t count = mod->shortcutCount();
+    bool addRequested = false;
+    std::optional<size_t> deleteIndex;
+
+    // Keep the newest keystrokes before another control takes focus.
+    auto deselectBoxes = [&](Setting* keep) {
+        for (auto& [set, box] : settingBoxes) {
+            if (!box || set == keep) continue;
+            if (box->isSelected() && set->value && std::holds_alternative<TextValue>(*set->value)) {
+                std::get<TextValue>(*set->value).str = box->getText();
+            }
+            box->setSelected(false);
+        }
+    };
+
+    for (size_t i = 0; i < count; ++i) {
+        Setting* commandSetting = mod->commandSetting(i);
+        Setting* keySetting = mod->keySetting(i);
+        if (!commandSetting || !keySetting) continue;
+
+        d2d::Rect commandRect { left, y, left + commandWidth, y + rowHeight };
+        d2d::Rect keyRect { commandRect.right + gap, y, commandRect.right + gap + keyWidth, y + rowHeight };
+        d2d::Rect plusRect { keyRect.right + gap, y, keyRect.right + gap + iconSize, y + rowHeight };
+        d2d::Rect deleteRect { plusRect.right + gap, y, plusRect.right + gap + iconSize, y + rowHeight };
+
+        auto& command = std::get<TextValue>(*commandSetting->value);
+        auto boxIt = settingBoxes.find(commandSetting);
+        if (boxIt == settingBoxes.end()) {
+            auto box = std::make_shared<TextBox>(commandRect, 250);
+            box->setText(command.str);
+            box->setCaretLocation(static_cast<int>(command.str.size()));
+            boxIt = settingBoxes.emplace(commandSetting, std::move(box)).first;
+            Latite::get().addTextBox(boxIt->second.get());
+        }
+
+        auto& box = *boxIt->second;
+        box.setRect(commandRect);
+        if (box.isSelected()) {
+            command.str = box.getText();
+        } else {
+            box.setText(command.str);
+        }
+
+        if (shortcutCommandFocus == commandSetting) {
+            box.setSelected(true);
+            box.setCaretLocation(static_cast<int>(box.getText().size()));
+            shortcutCommandFocus = nullptr;
+        }
+
+        const bool commandHovered = shouldSelect(commandRect, cursorPos);
+        box.render(dc, round, commandHovered ? theme.hover : theme.track, theme.text);
+        if (box.isSelected()) {
+            dc.drawRoundedRectangle(commandRect, theme.accent, round, 1.f);
+        } else if (box.getText().empty()) {
+            d2d::Rect placeholder = commandRect;
+            placeholder.left += px(7.f);
+            dc.drawSingleLineFitted(placeholder, L"Command", theme.mutedAt(GuiTheme::alphaTextMuted),
+                                    FontSelection::PrimaryRegular, px(10.f), DWRITE_TEXT_ALIGNMENT_LEADING,
+                                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+        }
+
+        if (justClicked[0] && commandHovered) {
+            deselectBoxes(commandSetting);
+            box.setSelected(true);
+            box.setCaretFromMouse(dc, cursorPos.x);
+            activeSetting = nullptr;
+            capturedKey = 0;
+            searchTextBox.setSelected(false);
+        } else if (justClicked[0] && box.isSelected() && !commandHovered) {
+            box.setSelected(false);
+        }
+
+        const bool keyActive = activeSetting == keySetting;
+        const bool keyHovered = shouldSelect(keyRect, cursorPos);
+        const int keyValue = std::get<KeyValue>(*keySetting->value).value;
+        const std::wstring keyText =
+            keyActive ? L"..." : keyValue == 0 ? L"None" : util::StrToWStr(util::KeyToString(keyValue));
+
+        dc.fillRoundedRectangle(keyRect, keyHovered || keyActive ? theme.hover : theme.track, round);
+        dc.drawSingleLineFitted(keyRect, keyText, theme.mutedAt(GuiTheme::alphaText), FontSelection::PrimaryRegular,
+                                px(10.f), DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (keyActive) dc.drawRoundedRectangle(keyRect, theme.accent, round, 1.f);
+
+        if (justClicked[0] && keyHovered) {
+            activeSetting = keySetting;
+            capturedKey = 0;
+            searchTextBox.setSelected(false);
+            deselectBoxes(nullptr);
+            playClickSound();
+        }
+        if (justClicked[1] && keyHovered) {
+            std::get<KeyValue>(*keySetting->value).value = 0;
+            activeSetting = nullptr;
+            capturedKey = 0;
+            playClickSound();
+        }
+        if (keyActive && capturedKey > 0) {
+            std::get<KeyValue>(*keySetting->value).value = capturedKey;
+            activeSetting = nullptr;
+            capturedKey = 0;
+            playClickSound();
+        }
+        if (keyActive && (justClicked[0] || justClicked[1]) && !keyHovered) {
+            activeSetting = nullptr;
+            capturedKey = 0;
+        }
+
+        const bool canAdd = count < CommandShortcuts::maxShortcuts;
+        const bool plusHovered = canAdd && shouldSelect(plusRect, cursorPos);
+        dc.fillRoundedRectangle(plusRect, plusHovered ? theme.accent.asAlpha(GuiTheme::alphaAccentFill) : theme.track,
+                                round);
+        dc.drawSingleLineFitted(plusRect, L"+", theme.mutedAt(canAdd ? GuiTheme::alphaText : GuiTheme::alphaTextMuted),
+                                FontSelection::PrimaryRegular, px(13.f), DWRITE_TEXT_ALIGNMENT_CENTER,
+                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (plusHovered && justClicked[0]) {
+            addRequested = true;
+            playClickSound();
+        }
+
+        const bool deleteHovered = shouldSelect(deleteRect, cursorPos);
+        dc.fillRoundedRectangle(deleteRect,
+                                deleteHovered ? theme.accent.asAlpha(GuiTheme::alphaAccentFill) : theme.track, round);
+        dc.drawSingleLineFitted(deleteRect, L"X", theme.mutedAt(GuiTheme::alphaTextDescription),
+                                FontSelection::PrimaryRegular, px(13.f), DWRITE_TEXT_ALIGNMENT_CENTER,
+                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (deleteHovered && justClicked[0]) {
+            deleteIndex = i;
+            playClickSound();
+        }
+
+        y += rowHeight + gap;
+    }
+
+    if (deleteIndex) {
+        activeSetting = nullptr;
+        capturedKey = 0;
+        shortcutCommandFocus = nullptr;
+        deselectBoxes(nullptr);
+        mod->removeShortcut(*deleteIndex);
+    }
+
+    if (addRequested) {
+        const size_t index = mod->addShortcut();
+        if (index < CommandShortcuts::maxShortcuts) {
+            shortcutCommandFocus = mod->commandSetting(index);
+            activeSetting = nullptr;
+            capturedKey = 0;
+            deselectBoxes(nullptr);
+        }
+    }
+
+    return y;
+}
+
 float ClickGUI::drawModuleCard(D2DUtil& dc, Module* mod, d2d::Rect const& tile, Vec2 const& cursorPos) {
     auto* backBuffer = Latite::getRenderer().getBitmap();
 
@@ -638,8 +877,15 @@ float ClickGUI::drawModuleCard(D2DUtil& dc, Module* mod, d2d::Rect const& tile, 
         // Basics stay visible; look-and-feel settings live under one collapsible
         // header so a card does not fill the whole page.
         mod->settings->forEach([&](std::shared_ptr<Setting> set) {
-            if (!isVisualSetting(*set)) drawRow(set);
+            if (!isVisualSetting(*set) && !set->advanced) drawRow(set);
         });
+
+        // Command Shortcuts stores each row as a hidden Command/Key setting
+        // pair, so it gets one custom editor instead of two settings per row.
+        if (mod->name() == "commandshortcuts") {
+            y = drawCommandShortcutRows(dc, static_cast<CommandShortcuts*>(mod), header.left + pad,
+                                        header.right - pad, y, cursorPos);
+        }
 
         bool hasVisuals = false;
         mod->settings->forEach([&](std::shared_ptr<Setting> set) {
@@ -684,6 +930,52 @@ float ClickGUI::drawModuleCard(D2DUtil& dc, Module* mod, d2d::Rect const& tile, 
             }
         }
 
+        // Rarely used settings live under their own collapsible header, so a
+        // card stays short until they are needed.
+        bool hasAdvanced = false;
+        mod->settings->forEach([&](std::shared_ptr<Setting> set) {
+            if (set->visible && set->advanced) hasAdvanced = true;
+        });
+
+        if (hasAdvanced) {
+            const float advancedHeaderHeight = px(24.f);
+            d2d::Rect advancedHeader { header.left + pad, y, header.right - pad,
+                                       y + advancedHeaderHeight };
+            bool expanded = expandedAdvanced.contains(mod->name());
+            const bool hovered = shouldSelect(advancedHeader, cursorPos);
+
+            dc.fillRoundedRectangle(advancedHeader, hovered ? theme.hover : theme.track,
+                                    px(style.controlRadius));
+            dc.drawSingleLineFitted({ advancedHeader.left + px(10.f), advancedHeader.top,
+                                      advancedHeader.right - px(26.f), advancedHeader.bottom },
+                                    L"Advanced", theme.mutedAt(GuiTheme::alphaTextDescription),
+                                    FontSelection::PrimaryRegular, px(11.f), DWRITE_TEXT_ALIGNMENT_LEADING,
+                                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+            dc.drawSingleLineFitted({ advancedHeader.right - px(22.f), advancedHeader.top,
+                                      advancedHeader.right - px(8.f), advancedHeader.bottom },
+                                    expanded ? L"-" : L"+", theme.mutedAt(GuiTheme::alphaTextMuted),
+                                    FontSelection::PrimaryRegular, px(13.f), DWRITE_TEXT_ALIGNMENT_CENTER,
+                                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+
+            if (hovered && justClicked[0]) {
+                if (expanded) {
+                    expandedAdvanced.erase(mod->name());
+                } else {
+                    expandedAdvanced.insert(mod->name());
+                }
+                expanded = !expanded;
+                playClickSound();
+            }
+
+            y = advancedHeader.bottom + (expanded ? px(GuiTheme::spaceSm) : 0.f);
+
+            if (expanded) {
+                mod->settings->forEach([&](std::shared_ptr<Setting> set) {
+                    if (set->advanced) drawRow(set);
+                });
+            }
+        }
+
         settingsBottom = y;
     }
     dc.ctx->SetTarget(backBuffer);
@@ -698,6 +990,19 @@ float ClickGUI::drawModuleCard(D2DUtil& dc, Module* mod, d2d::Rect const& tile, 
     dc.drawSingleLineFitted(nameRect, mod->getDisplayName(), theme.mutedAt(GuiTheme::alphaText),
                             FontSelection::PrimaryRegular, px(GuiTheme::headerTextSize) * style.typeScale, DWRITE_TEXT_ALIGNMENT_LEADING,
                             DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+    if (mod->isNotWorking()) {
+        const float badgeSize = px(9.f) * style.typeScale;
+        const float nameWidth = dc.getTextSize(mod->getDisplayName(), FontSelection::PrimaryRegular,
+                                               px(GuiTheme::headerTextSize) * style.typeScale, false)
+                                    .x;
+        d2d::Rect badgeRect { nameRect.left + nameWidth + px(7.f), nameRect.top, nameRect.right, nameRect.bottom };
+        if (badgeRect.right > badgeRect.left) {
+            dc.drawSingleLineFitted(badgeRect, L"* NOT WORKING", d2d::Color(1.f, 0.84f, 0.15f, 1.f),
+                                    FontSelection::PrimaryBold, badgeSize, DWRITE_TEXT_ALIGNMENT_LEADING,
+                                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+        }
+    }
 
     const bool toggleHovered = shouldSelect(toggleRect, cursorPos);
     drawToggle(dc, toggleRect, mod->isEnabled(), toggleHovered ? 1.f : 0.f, mod);
@@ -725,9 +1030,128 @@ float ClickGUI::drawModuleCard(D2DUtil& dc, Module* mod, d2d::Rect const& tile, 
     return cardBottom;
 }
 
+void ClickGUI::renderLogs(D2DUtil& dc, d2d::Rect const& region, Vec2 const& cursorPos,
+                          std::string const& folderName) {
+    namespace fs = std::filesystem;
+    const fs::path folder = util::GetLatitePath() / folderName;
+    std::error_code ec;
+
+    struct Entry {
+        fs::path path;
+        std::wstring modified;
+        unsigned long long size = 0;
+    };
+    std::vector<Entry> files;
+
+    if (fs::is_directory(folder, ec)) {
+        for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+            const auto& item = *it;
+            if (!item.is_regular_file(ec)) continue;
+
+            Entry entry;
+            entry.path = item.path();
+
+            WIN32_FILE_ATTRIBUTE_DATA data {};
+            if (GetFileAttributesExW(entry.path.c_str(), GetFileExInfoStandard, &data)) {
+                SYSTEMTIME time {};
+                if (FileTimeToSystemTime(&data.ftLastWriteTime, &time)) {
+                    wchar_t buffer[32] {};
+                    swprintf_s(buffer, L"%04d-%02d-%02d %02d:%02d", time.wYear, time.wMonth, time.wDay, time.wHour,
+                               time.wMinute);
+                    entry.modified = buffer;
+                }
+                entry.size = (static_cast<unsigned long long>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+            }
+            files.push_back(std::move(entry));
+        }
+    }
+
+    // Chat logs are named by date; newest first is the useful order for both.
+    std::sort(files.begin(), files.end(), [](Entry const& a, Entry const& b) {
+        return a.path.filename().wstring() > b.path.filename().wstring();
+    });
+
+    const float pad = px(GuiTheme::spaceSm);
+    const float rowHeight = px(34.f);
+    const float gap = px(6.f);
+    float y = region.top - lerpScroll;
+
+    d2d::Rect folderRect { region.left, y, region.right, y + rowHeight };
+    const bool folderHovered = shouldSelect(folderRect, cursorPos);
+    dc.fillRoundedRectangle(folderRect, folderHovered ? theme.hover : theme.card, px(style.cardRadius));
+    dc.drawRoundedRectangle(folderRect, theme.outline, px(style.cardRadius), 1.f, DrawUtil::OutlinePosition::Inside);
+    dc.drawSingleLineFitted({ folderRect.left + pad, folderRect.top, folderRect.right - pad - px(130.f), folderRect.bottom },
+                            L"Open folder", theme.mutedAt(GuiTheme::alphaText), FontSelection::PrimaryRegular,
+                            px(12.f), DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+    dc.drawSingleLineFitted({ folderRect.right - pad - px(130.f), folderRect.top, folderRect.right - pad, folderRect.bottom },
+                            util::StrToWStr(folderName), theme.mutedAt(GuiTheme::alphaTextMuted),
+                            FontSelection::PrimaryRegular, px(10.f), DWRITE_TEXT_ALIGNMENT_TRAILING,
+                            DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+    if (folderHovered && justClicked[0]) {
+        ShellExecuteW(nullptr, L"open", folder.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        playClickSound();
+    }
+    y = folderRect.bottom + pad;
+
+    if (files.empty()) {
+        d2d::Rect empty { region.left + pad, y, region.right - pad, y + px(44.f) };
+        dc.drawWrappedTextClipped(empty, L"No log files yet.", theme.mutedAt(GuiTheme::alphaTextMuted),
+                                  FontSelection::PrimaryRegular, px(11.f));
+        y = empty.bottom;
+    }
+
+    for (const auto& entry : files) {
+        d2d::Rect row { region.left, y, region.right, y + rowHeight };
+        const bool hovered = shouldSelect(row, cursorPos);
+
+        dc.fillRoundedRectangle(row, hovered ? theme.hover : theme.card, px(style.cardRadius));
+        dc.drawRoundedRectangle(row, theme.outline, px(style.cardRadius), 1.f, DrawUtil::OutlinePosition::Inside);
+
+        const float openWidth = px(54.f);
+        const float metaWidth = px(150.f);
+        dc.drawSingleLineFitted({ row.left + pad, row.top, row.right - pad - openWidth - metaWidth, row.bottom },
+                                entry.path.filename().wstring(), theme.mutedAt(GuiTheme::alphaText),
+                                FontSelection::PrimaryRegular, px(12.f), DWRITE_TEXT_ALIGNMENT_LEADING,
+                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+
+        wchar_t meta[96] {};
+        swprintf_s(meta, L"%s  %.1f KB", entry.modified.c_str(), static_cast<double>(entry.size) / 1024.0);
+        dc.drawSingleLineFitted({ row.right - pad - openWidth - metaWidth, row.top, row.right - pad - openWidth,
+                                  row.bottom },
+                                meta, theme.mutedAt(GuiTheme::alphaTextMuted), FontSelection::PrimaryRegular,
+                                px(10.f), DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+
+        d2d::Rect openRect { row.right - pad - openWidth, row.centerY(px(22.f)), row.right - pad,
+                             row.centerY(px(22.f)) + px(22.f) };
+        dc.fillRoundedRectangle(openRect, theme.track, px(style.controlRadius));
+        dc.drawSingleLineFitted(openRect, L"Open", theme.mutedAt(GuiTheme::alphaText), FontSelection::PrimaryBold,
+                                px(10.f), DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+
+        if (hovered && justClicked[0]) {
+            ShellExecuteW(nullptr, L"open", entry.path.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            playClickSound();
+        }
+
+        y = row.bottom + gap;
+    }
+
+    scrollMax = std::max(0.f, (y + lerpScroll) - region.top - region.getHeight());
+    scroll = std::clamp(scroll, 0.f, scrollMax);
+}
+
 void ClickGUI::renderItems(D2DUtil& dc, GuiNode& node, d2d::Rect const& region, Vec2 const& cursorPos) {
+    if (node.kind == NodeKind::Plugins) {
+        renderPlugins(dc, region, cursorPos);
+        return;
+    }
+
     if (node.kind == NodeKind::Profiles) {
         renderProfiles(dc, region, cursorPos);
+        return;
+    }
+
+    if (node.kind == NodeKind::LogFileList) {
+        renderLogs(dc, region, cursorPos, node.logFolder);
         return;
     }
 
@@ -959,6 +1383,18 @@ void ClickGUI::renderProfiles(D2DUtil& dc, d2d::Rect const& region, Vec2 const& 
     auto& configs = Latite::getConfigManager();
     const auto profiles = configs.getProfiles();
 
+    auto profileLabel = [](std::wstring const& name) {
+        return _wcsicmp(name.c_str(), L"default") == 0 ? std::wstring(L"Default") : name;
+    };
+
+    std::wstring activeProfile;
+    for (auto const& name : profiles) {
+        if (configs.isProfileLoaded(name)) {
+            activeProfile = name;
+            break;
+        }
+    }
+
     const float gap = px(GuiTheme::spaceSm);
     const float width = region.getWidth() - px(12.f);
     const float pad = px(GuiTheme::spaceSm);
@@ -1002,6 +1438,19 @@ void ClickGUI::renderProfiles(D2DUtil& dc, d2d::Rect const& region, Vec2 const& 
     y += addHeight + gap;
     contentHeight += addHeight + gap;
 
+    // Changes are still saved automatically when the menu closes; say so on
+    // the page instead of leaving the user to guess where they go.
+    const std::wstring autoSaveText =
+        activeProfile.empty()
+            ? L"Auto-saving: changes are saved to the active profile when this menu closes."
+            : L"Auto-saving to \"" + profileLabel(activeProfile) + L"\" when this menu closes.";
+    d2d::Rect autoSaveRect { region.left + px(2.f), y, region.left + width, y + px(22.f) };
+    dc.drawSingleLineFitted(autoSaveRect, autoSaveText, theme.mutedAt(GuiTheme::alphaTextDescription),
+                            FontSelection::PrimaryRegular, px(10.f), DWRITE_TEXT_ALIGNMENT_LEADING,
+                            DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    y += px(22.f) + gap;
+    contentHeight += px(22.f) + gap;
+
     if (profiles.empty()) {
         d2d::Rect empty { region.left + pad, y + px(10.f), region.left + width - pad, y + px(44.f) };
         dc.drawSingleLineFitted(empty, L"No profiles yet. Add one above to save your current setup.",
@@ -1011,6 +1460,8 @@ void ClickGUI::renderProfiles(D2DUtil& dc, d2d::Rect const& region, Vec2 const& 
     } else {
         for (auto const& name : profiles) {
             const bool active = configs.isProfileLoaded(name);
+            const bool isDefault = _wcsicmp(name.c_str(), L"default") == 0;
+            const std::wstring label = profileLabel(name);
             const bool loadArmed =
                 profilePending.action == ProfilePendingAction::Load && profilePending.name == name;
             const bool deleteArmed =
@@ -1030,33 +1481,61 @@ void ClickGUI::renderProfiles(D2DUtil& dc, d2d::Rect const& region, Vec2 const& 
                                           : (active ? theme.accent.asAlpha(GuiTheme::alphaAccentLine) : theme.outline);
             dc.drawRoundedRectangle(card, border, round, 1.f, DrawUtil::OutlinePosition::Inside);
 
+            const float buttonHeight = px(26.f);
+            const float buttonY = card.centerY(buttonHeight);
             const float deleteWidth = px(62.f);
-            const float deleteHeight = px(26.f);
-            d2d::Rect deleteRect { card.right - pad - deleteWidth, card.centerY(deleteHeight),
-                                   card.right - pad, card.centerY(deleteHeight) + deleteHeight };
-            const bool deleteHovered = shouldSelect(deleteRect, cursorPos);
+            const float overwriteWidth = px(76.f);
+            const float buttonGap = px(6.f);
 
-            dc.fillRoundedRectangle(deleteRect,
-                                    deleteArmed ? d2d::Color::RGB(0xC0, 0x4B, 0x3F).asAlpha(0.55f)
-                                                : (deleteHovered ? theme.hover : theme.track),
+            d2d::Rect deleteRect {};
+            if (!isDefault) {
+                deleteRect = { card.right - pad - deleteWidth, buttonY, card.right - pad, buttonY + buttonHeight };
+            }
+            const float overwriteRight = isDefault ? card.right - pad : deleteRect.left - buttonGap;
+            d2d::Rect overwriteRect { overwriteRight - overwriteWidth, buttonY, overwriteRight,
+                                      buttonY + buttonHeight };
+
+            const bool deleteHovered = !isDefault && shouldSelect(deleteRect, cursorPos);
+            const bool overwriteHovered = shouldSelect(overwriteRect, cursorPos);
+
+            if (!isDefault) {
+                dc.fillRoundedRectangle(deleteRect,
+                                        deleteArmed ? d2d::Color::RGB(0xC0, 0x4B, 0x3F).asAlpha(0.55f)
+                                                    : (deleteHovered ? theme.hover : theme.track),
+                                        px(style.controlRadius));
+                dc.drawRoundedRectangle(deleteRect, deleteArmed ? border : theme.outline, px(style.controlRadius),
+                                        1.f, DrawUtil::OutlinePosition::Inside);
+                dc.drawSingleLineFitted(deleteRect, deleteArmed ? L"Confirm" : L"Delete",
+                                        theme.mutedAt(GuiTheme::alphaText), FontSelection::PrimaryRegular, px(10.f),
+                                        DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            }
+
+            // Manual save into this profile; it writes the current settings
+            // without switching the active profile.
+            dc.fillRoundedRectangle(overwriteRect,
+                                    overwriteHovered ? theme.accent.asAlpha(GuiTheme::alphaAccentFill)
+                                                     : theme.track,
                                     px(style.controlRadius));
-            dc.drawRoundedRectangle(deleteRect, deleteArmed ? border : theme.outline, px(style.controlRadius), 1.f,
-                                    DrawUtil::OutlinePosition::Inside);
-            dc.drawSingleLineFitted(deleteRect, deleteArmed ? L"Confirm" : L"Delete",
-                                    theme.mutedAt(GuiTheme::alphaText), FontSelection::PrimaryRegular, px(10.f),
-                                    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            dc.drawRoundedRectangle(overwriteRect,
+                                    overwriteHovered ? theme.accent.asAlpha(GuiTheme::alphaAccentLine)
+                                                     : theme.outline,
+                                    px(style.controlRadius), 1.f, DrawUtil::OutlinePosition::Inside);
+            dc.drawSingleLineFitted(overwriteRect, L"Overwrite", theme.mutedAt(GuiTheme::alphaText),
+                                    FontSelection::PrimaryRegular, px(10.f), DWRITE_TEXT_ALIGNMENT_CENTER,
+                                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 
-            d2d::Rect nameRect { card.left + pad, card.top + px(8.f), deleteRect.left - pad,
+            d2d::Rect nameRect { card.left + pad, card.top + px(8.f), overwriteRect.left - pad,
                                  card.top + px(31.f) };
             d2d::Rect descRect { nameRect.left, nameRect.bottom - px(1.f), nameRect.right,
                                  card.bottom - px(7.f) };
 
-            std::wstring description = active ? L"Active profile - click to load again."
+            std::wstring description = active ? L"Active - auto-saves when the menu closes."
                                               : L"Click to load this profile.";
+            if (isDefault && !active) description = L"Base profile. Click to load or overwrite it.";
             if (loadArmed) description = L"Click again to load and replace your current settings.";
             else if (deleteArmed) description = L"Click Confirm to delete this profile.";
 
-            dc.drawSingleLineFitted(nameRect, name, active ? theme.accent : theme.mutedAt(GuiTheme::alphaText),
+            dc.drawSingleLineFitted(nameRect, label, active ? theme.accent : theme.mutedAt(GuiTheme::alphaText),
                                     FontSelection::PrimarySemilight, px(13.f), DWRITE_TEXT_ALIGNMENT_LEADING,
                                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             dc.drawSingleLineFitted(descRect, description,
@@ -1072,6 +1551,14 @@ void ClickGUI::renderProfiles(D2DUtil& dc, d2d::Rect const& region, Vec2 const& 
                 } else {
                     profilePending = { ProfilePendingAction::Delete, name, std::chrono::steady_clock::now() };
                 }
+            } else if (justClicked[0] && overwriteHovered) {
+                playClickSound();
+                if (configs.saveTo(name)) {
+                    Latite::getNotifications().push(L"Saved current settings to \"" + label + L"\".");
+                } else {
+                    Latite::getNotifications().push(L"Could not overwrite \"" + label + L"\".");
+                }
+                clearProfilePending();
             } else if (justClicked[0] && hovered) {
                 playClickSound();
                 if (loadArmed) {
@@ -1084,6 +1571,245 @@ void ClickGUI::renderProfiles(D2DUtil& dc, d2d::Rect const& region, Vec2 const& 
             y += cardHeight + gap;
             contentHeight += cardHeight + gap;
         }
+    }
+
+    scrollMax = std::max(0.f, contentHeight - region.getHeight());
+    drawScrollbar(dc, region, cursorPos);
+}
+
+void ClickGUI::sortMarketPlugins() {
+    // Installed first, then by name, so the plugins you can uninstall stay at
+    // the top of the page instead of being buried in the market list.
+    std::ranges::stable_sort(marketPlugins, [](MarketPlugin const& left, MarketPlugin const& right) {
+        if (left.installed != right.installed) return left.installed;
+        return left.name < right.name;
+    });
+}
+
+void ClickGUI::startMarketFetch() {
+    if (!marketFetch) marketFetch = std::make_shared<MarketFetchState>();
+    if (marketFetch->running.exchange(true)) return;
+
+    auto state = marketFetch;
+    std::thread([state]() {
+        inflight::BackgroundTask task;
+        auto plugins = Latite::getPluginManager().fetchPluginsFromMarket();
+
+        std::vector<MarketPlugin> converted;
+        converted.reserve(plugins.size());
+        for (auto& plugin : plugins) {
+            MarketPlugin entry;
+            entry.id = std::move(plugin.id);
+            entry.name = std::move(plugin.name);
+            entry.author = std::move(plugin.author);
+            entry.version = std::move(plugin.version);
+            entry.desc = std::move(plugin.desc);
+            entry.installed = PluginManager::isPluginInstalled(entry.id);
+            converted.push_back(std::move(entry));
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->plugins = std::move(converted);
+        }
+        state->done.store(true);
+        state->running.store(false);
+    }).detach();
+}
+
+void ClickGUI::pollMarketFetch() {
+    if (!marketFetch || !marketFetch->done.exchange(false)) return;
+
+    std::vector<MarketPlugin> fetched;
+    {
+        std::lock_guard<std::mutex> lock(marketFetch->mutex);
+        fetched.swap(marketFetch->plugins);
+    }
+
+    for (auto& plugin : fetched) {
+        const bool known = std::ranges::any_of(
+            marketPlugins, [&](MarketPlugin const& entry) { return entry.id == plugin.id; });
+        if (known) continue;
+        marketPlugins.push_back(std::move(plugin));
+    }
+    sortMarketPlugins();
+}
+
+void ClickGUI::loadMarketPlugins() {
+    marketLoaded = true;
+    marketPlugins.clear();
+
+    // Local plugins are a fast filesystem read, so they appear at once instead
+    // of waiting for the market's network requests.
+    auto local = Latite::getPluginManager().fetchPlugins();
+    marketPlugins.reserve(local.size());
+    for (auto& plugin : local) {
+        MarketPlugin entry;
+        entry.id = std::move(plugin.id);
+        entry.name = std::move(plugin.name);
+        entry.author = std::move(plugin.author);
+        entry.version = std::move(plugin.version);
+        entry.desc = plugin.desc.empty() ? std::wstring(L"Installed locally.") : std::move(plugin.desc);
+        entry.installed = true;
+        marketPlugins.push_back(std::move(entry));
+    }
+
+    sortMarketPlugins();
+    startMarketFetch();
+}
+
+void ClickGUI::renderPlugins(D2DUtil& dc, d2d::Rect const& region, Vec2 const& cursorPos) {
+    stickyHeader.clear();
+    disableSettingInteraction = false;
+
+    // Local plugins load instantly; the market fetch fills in behind them.
+    if (!marketLoaded) loadMarketPlugins();
+    pollMarketFetch();
+
+    scroll = std::clamp(scroll, 0.f, scrollMax);
+    lerpScroll =
+        std::lerp(lerpScroll, scroll, std::clamp(Latite::getRenderer().getDeltaTime() * 0.45f * style.motionSpeed, 0.f, 1.f));
+
+    const float gap = px(GuiTheme::spaceSm);
+    const float width = region.getWidth() - px(12.f);
+    const float pad = px(GuiTheme::spaceSm);
+    const float round = px(style.cardRadius);
+
+    float y = region.top - lerpScroll;
+    float contentHeight = 0.f;
+
+    const float refreshWidth = px(72.f);
+    d2d::Rect header { region.left, y, region.left + width, y + px(44.f) };
+    d2d::Rect refresh { header.right - refreshWidth, header.top + px(2.f), header.right, header.bottom - px(2.f) };
+    const bool refreshHovered = shouldSelect(refresh, cursorPos);
+
+    d2d::Rect title { header.left, header.top, refresh.left - gap, header.top + px(25.f) };
+    d2d::Rect subtitle { header.left, header.top + px(22.f), refresh.left - gap, header.bottom };
+    dc.drawSingleLineFitted(title, L"Plugin Market", theme.mutedAt(GuiTheme::alphaText),
+                            FontSelection::PrimarySemilight, px(16.f), DWRITE_TEXT_ALIGNMENT_LEADING,
+                            DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    const std::wstring subtitleText = (marketFetch && marketFetch->running.load())
+                                          ? L"Loading the market in the background..."
+                                          : L"Community plugins from LatiteScripting.";
+    dc.drawSingleLineFitted(subtitle, subtitleText,
+                            theme.mutedAt(GuiTheme::alphaTextDescription), FontSelection::PrimaryRegular, px(10.f),
+                            DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+    dc.fillRoundedRectangle(refresh, refreshHovered ? theme.hover : theme.track, px(style.controlRadius));
+    dc.drawSingleLineFitted(refresh, L"Refresh", theme.mutedAt(GuiTheme::alphaText), FontSelection::PrimaryRegular,
+                            px(11.f), DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+    if (justClicked[0] && refreshHovered) {
+        playClickSound();
+        loadMarketPlugins();
+    }
+
+    y += header.getHeight() + gap;
+    contentHeight += header.getHeight() + gap;
+
+    const std::wstring search = lowercase(searchTextBox.getText());
+    const bool fuzzy = Latite::get().getFuzzySearch();
+    auto matches = [&](MarketPlugin const& plugin) {
+        if (search.empty()) return true;
+        auto test = [&](std::wstring const& text) {
+            return fuzzy ? fuzzyContains(text, search) : containsSearch(text, search);
+        };
+        return test(plugin.name) || test(plugin.author) || test(plugin.desc);
+    };
+
+    std::vector<MarketPlugin*> visible;
+    visible.reserve(marketPlugins.size());
+    for (auto& plugin : marketPlugins) {
+        if (matches(plugin)) visible.push_back(&plugin);
+    }
+
+    if (visible.empty()) {
+        d2d::Rect empty { region.left + pad, y + px(12.f), region.left + width - pad, y + px(60.f) };
+        const std::wstring message = marketPlugins.empty()
+                                         ? L"No plugins available. Check your connection and press Refresh."
+                                         : L"No plugins match your search.";
+        dc.drawSingleLineFitted(empty, message, theme.mutedAt(GuiTheme::alphaTextMuted),
+                                FontSelection::PrimaryRegular, px(11.f), DWRITE_TEXT_ALIGNMENT_LEADING,
+                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        contentHeight += px(72.f);
+        scrollMax = std::max(0.f, contentHeight - region.getHeight());
+        drawScrollbar(dc, region, cursorPos);
+        return;
+    }
+
+    const float cardHeight = px(82.f);
+    const float actionWidth = px(84.f);
+    const float actionHeight = px(28.f);
+
+    for (auto* plugin : visible) {
+        d2d::Rect card { region.left, y, region.left + width, y + cardHeight };
+        const bool hovered = shouldSelect(card, cursorPos);
+        const bool installed = plugin->installed;
+
+        dc.fillRoundedRectangle(card, theme.card, round);
+        if (hovered) dc.fillRoundedRectangle(card, theme.hover, round);
+        dc.drawRoundedRectangle(card, installed ? theme.accent.asAlpha(GuiTheme::alphaAccentLine) : theme.outline,
+                                round, 1.f, DrawUtil::OutlinePosition::Inside);
+
+        d2d::Rect action { card.right - pad - actionWidth, card.centerY(actionHeight), card.right - pad,
+                           card.centerY(actionHeight) + actionHeight };
+        const bool actionHovered = shouldSelect(action, cursorPos);
+        const bool confirmingUninstall = installed && pendingUninstallPlugin == plugin->id;
+        d2d::Rect name { card.left + pad, card.top + px(8.f), action.left - pad, card.top + px(30.f) };
+        d2d::Rect meta { name.left, name.bottom - px(1.f), name.right, card.top + px(45.f) };
+        d2d::Rect desc { name.left, meta.bottom - px(1.f), name.right, card.bottom - px(8.f) };
+
+        std::wstring metaText = L"by " + plugin->author;
+        if (!plugin->version.empty()) metaText += L"  \u00b7  v" + plugin->version;
+
+        dc.drawSingleLineFitted(name, plugin->name, theme.mutedAt(GuiTheme::alphaText),
+                                FontSelection::PrimaryRegular, px(15.f), DWRITE_TEXT_ALIGNMENT_LEADING,
+                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        dc.drawSingleLineFitted(meta,
+                                dc.ellipsizeToWidth(metaText, FontSelection::PrimaryRegular, px(10.f), meta.getWidth()),
+                                theme.mutedAt(GuiTheme::alphaTextDescription), FontSelection::PrimaryRegular, px(10.f),
+                                DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        dc.drawSingleLineFitted(desc,
+                                dc.ellipsizeToWidth(plugin->desc, FontSelection::PrimaryRegular, px(10.f), desc.getWidth()),
+                                theme.mutedAt(GuiTheme::alphaTextDescription), FontSelection::PrimaryRegular, px(10.f),
+                                DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+        const d2d::Color uninstallText = d2d::Color(1.f, 0.48f, 0.44f, 1.f);
+        const d2d::Color actionFill = !installed && actionHovered ? theme.accent.asAlpha(GuiTheme::alphaAccentFill)
+                                  : (confirmingUninstall && actionHovered ? theme.hover : theme.track);
+        dc.fillRoundedRectangle(action, actionFill, px(style.controlRadius));
+        dc.drawRoundedRectangle(action, installed ? theme.outline : theme.accent.asAlpha(GuiTheme::alphaAccentLine),
+                                px(style.controlRadius), 1.f, DrawUtil::OutlinePosition::Inside);
+        dc.drawSingleLineFitted(action, !installed ? L"Install" : (confirmingUninstall ? L"Confirm" : L"Uninstall"),
+                                installed ? uninstallText : theme.mutedAt(GuiTheme::alphaText),
+                                FontSelection::PrimaryRegular, px(10.f), DWRITE_TEXT_ALIGNMENT_CENTER,
+                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+        if (justClicked[0] && actionHovered) {
+            playClickSound();
+            if (!installed) {
+                auto result = PluginManager::installScript(plugin->id);
+                if (!result.has_value()) {
+                    Latite::getNotifications().push(util::StrToWStr(result.error()));
+                } else {
+                    plugin->installed = true;
+                    Latite::getNotifications().push(L"Installed " + plugin->name + L". Run .plugin load " +
+                                                    util::StrToWStr(plugin->id) + L" to start it.");
+                }
+            } else if (confirmingUninstall) {
+                // Unloading Chakra contexts on the render thread crashes, so the
+                // uninstall runs through the plugin manager's game-thread queue.
+                Latite::getPluginManager().queueUninstall(plugin->id);
+                plugin->installed = false;
+                pendingUninstallPlugin.clear();
+                Latite::getNotifications().push(L"Uninstalling " + plugin->name + L"...");
+            } else {
+                pendingUninstallPlugin = plugin->id;
+            }
+        }
+
+        y += cardHeight + gap;
+        contentHeight += cardHeight + gap;
     }
 
     scrollMax = std::max(0.f, contentHeight - region.getHeight());
@@ -1382,6 +2108,12 @@ void ClickGUI::onRender(Event&) {
         }
     }
 
+    // A saved selection can point at the opt-in tab after its setting is
+    // turned back off; fall back to the normal Testing list.
+    if (auto* node = selectedNode(); node && isNodeHidden(*node)) {
+        selectNode("modules.game");
+    }
+
     if (jumpModule) {
         if (auto mod = Latite::getModuleManager().find(*jumpModule)) {
             selectNode(nodeIdForCategory(mod->getCategory()));
@@ -1608,16 +2340,29 @@ void ClickGUI::onRender(Event&) {
         dc.ctx->PushAxisAlignedClip({ rect.left, bodyTop, rect.right, bodyBottom }, D2D1_ANTIALIAS_MODE_ALIASED);
         dc.fillRoundedRectangle(sidebarRect, theme.sidebar, px(style.cardRadius));
 
-        updateSelectionAnim(motionDt);
-        drawSelectionIndicator(dc);
-
-        float treeY = sidebarRect.top + px(GuiTheme::spaceSm);
         const float rowHeight = px(28.f) * style.density;
         const float indent = px(12.f);
+        const d2d::Rect sidebarClip { sidebarRect.left, sidebarRect.top + px(GuiTheme::spaceSm),
+                                      sidebarRect.right, sidebarRect.bottom - px(GuiTheme::spaceSm) };
+
+        // The tree can be taller than the panel once folders are expanded; it
+        // scrolls inside this clip and the wheel is routed to it.
+        float contentHeight = 0.f;
+        for (auto& node : tree) {
+            contentHeight += treeContentHeight(node, rowHeight);
+        }
+        sidebarScrollMax = std::max(0.f, contentHeight - sidebarClip.getHeight());
+        sidebarScroll = std::clamp(sidebarScroll, 0.f, sidebarScrollMax);
+
+        dc.ctx->PushAxisAlignedClip(sidebarClip.get(), D2D1_ANTIALIAS_MODE_ALIASED);
+        updateSelectionAnim(motionDt);
+        drawSelectionIndicator(dc);
+        float treeY = sidebarClip.top - sidebarScroll;
         selectionTargetValid = false;
         for (auto& node : tree) {
-            renderTreeNode(dc, node, 0, treeY, sidebarRect, rowHeight, indent, cursorPos);
+            renderTreeNode(dc, node, 0, treeY, sidebarRect, rowHeight, indent, cursorPos, sidebarClip);
         }
+        dc.ctx->PopAxisAlignedClip();
         dc.ctx->PopAxisAlignedClip();
     }
 
@@ -1929,8 +2674,22 @@ void ClickGUI::onClick(Event& evGeneric) {
         return;
     }
 
+    if (ev.isDown() &&
+        (ev.getClickType() == ClickEvent::ClickType::Left || ev.getClickType() == ClickEvent::ClickType::Right) &&
+        activeSetting) {
+        activeSetting = nullptr;
+        capturedKey = 0;
+    }
+
     if (ev.getClickType() == ClickEvent::ClickType::Wheel) {
-        this->scroll = std::max(std::min(scroll - static_cast<float>(ev.getWheelDelta()) / 3.f, scrollMax), 0.f);
+        const auto cursorPos = SDK::ClientInstance::get()->cursorPos;
+        if (sidebarAnim > 0.f && sidebarPanelRect.contains(cursorPos)) {
+            sidebarScroll = std::clamp(sidebarScroll - static_cast<float>(ev.getWheelDelta()) / 3.f, 0.f,
+                                       sidebarScrollMax);
+        } else {
+            this->scroll =
+                std::max(std::min(scroll - static_cast<float>(ev.getWheelDelta()) / 3.f, scrollMax), 0.f);
+        }
         ev.setCancelled(true);
         return;
     }
@@ -1951,6 +2710,7 @@ void ClickGUI::onEnable(bool ignoreAnims) {
     loadLayouts();
     rebuildFlatNodes();
     sidebarAnim = Latite::get().getSidebarOpen() ? 1.f : 0.f;
+    sidebarScroll = 0.f;
     selectionAnimInit = false;
     selectionTargetValid = false;
     contentAnim = 1.f;
@@ -1961,6 +2721,7 @@ void ClickGUI::onDisable() {
     clearProfilePending();
     capturedKey = 0;
     activeSetting = nullptr;
+    shortcutCommandFocus = nullptr;
     dropdownSetting = nullptr;
     draggingScrollbar = false;
     dropdownAnimations.clear();

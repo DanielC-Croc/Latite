@@ -321,7 +321,7 @@
     "client.module.movableScoreboard.name": "Verplaatsbaar Scorebord",
     "client.module.movableScoreboard.desc": "Maakt het scorebord verplaatsbaar.",
     "client.module.commandShortcuts.name": "Commando snelkoppeling",
-    "client.module.commandShortcuts.desc": "Snelkoppelingen voor commando's zoals /gmc: /gms: etc.",
+    "client.module.commandShortcuts.desc": "Bind commands or chat messages to their own keys without opening chat.",
     "client.module.discordPresence.name": "Discord Presence",
     "client.module.discordPresence.desc": "Toont je huidige Latite Client sessie in Discord.",
     "client.module.debugInfo.name": "Java Debuginformatie",

@@ -13,12 +13,15 @@ HOW TO USE THIS FILE
     NEEDS CHECK built, but not confirmed in game yet.
     REWORK      works, but the user wants it changed or rebuilt later.
     IDEA        approved to build, not started.
-    VAULTED     switched off but kept in source.
     MERGED      folded into another module; do not build separately.
 - When a module is finished, move it from the port queue into BUILT-IN MODULES
   and give it the right tag.
-- Vaulted modules and vaulted settings are indexed, with their config keys and
-  revive steps, in "Vaulted Modules and Settings.txt".
+- Modules that are unconfirmed or still being worked on live under
+  Modules -> Testing. Move one into Game or HUD once its check passes.
+- Modules marked NOT WORKING are filed under Modules -> NOT WORKING, a
+  development-only tab that stays hidden until "NOT WORKING tab" is enabled
+  in Config -> Client. Nothing in that tab works; it only keeps the broken
+  experiments out of Testing.
 - Latite reference source lives in C:\dev\LatiteREF. Keep Latite's copyright
   and license notice on every copied file, and adapt it to our Module/Setting
   APIs and our ClickGUI instead of bringing their UI across.
@@ -32,6 +35,22 @@ Registered in ModuleManager.cpp. Every entry here and every future module gets a
 Key setting automatically, plus a ClickGUI entry and saved config.
 
 HUD
+  PitchDisplay      Pitch and yaw readout.                          WORKING
+                    New 2026-11-29 as a pitch-only readout, renamed
+                    to Pitch/Yaw Display. {pitch} and {yaw} with
+                    separate decimals sliders. Confirmed in game;
+                    moved to HUD.
+  Memory            Process and system memory readout.              WORKING
+                    New 2026-11-29. {process} working set,
+                    {used}/{total} physical memory and {percent}.
+                    Confirmed in game; moved to HUD.
+  DirectionHUD      Compass direction readout.                       WORKING
+                    New 2026-11-29. {direction} {degrees}; yaw 0 is
+                    south, so heading = yaw + 180. Confirmed in
+                    game; moved to HUD.
+  EntityCounter     Count of loaded entities.                       WORKING
+                    New 2026-11-29. {count}, optional players only.
+                    Confirmed in game; moved to HUD.
   FPSCounter        FPS readout.                                     WORKING
   CPSCounter        Left and right clicks per second.                WORKING
   Coordinates       Player position.                                 WORKING
@@ -50,60 +69,234 @@ HUD
                     for 3 seconds.                                   WORKING
   ItemNotifier      Toast with icon, name and amount for new items.  WORKING
   ClientTimeWeather Local clock and weather; Force Client applies the
-                    forced time and weather to the game, with an
-                    optional sky/fog colour override.                NEEDS CHECK
+                    forced time to the game, with an optional sky/fog
+                    colour override. Weather forcing was removed.   WORKING
                     Unvaulted 2026-11-28; core ported from Latite.
+  BowIndicator      Bow charge as a percentage or a filling bar,     WORKING
+                    with a Full charge color for both modes.
+                    Confirmed in game 2026-11-29; ported from Latite.
+  SpeedDisplay      Movement speed in blocks per second.             WORKING
+                    Ported 2026-11-29 from REF hud/SpeedDisplay.*;
+                    Decimals, Include vertical speed and Text Output.
+                    Confirmed in game 2026-11-29; moved to HUD.
+  ServerDisplay     Server address, optional port and featured name.  WORKING
+                    Ported 2026-11-29 from REF hud/ServerDisplay.*;
+                    Show port modes, Prefer server name and a Text Output
+                    pattern with {server}, {address} and {port}.
+                    Confirmed in game 2026-11-29; moved to HUD.
 
 GAME
+  ItemCounter       Total count per nearby dropped item type.        WORKING
+                    New 2026-11-29. Stacks of the same item are
+                    clustered by distance and their counts summed
+                    into one {count} label at the cluster centre.
+                    The Advanced "Combine threshold" (default 1
+                    block) sets how close stacks must be to share a
+                    count. Confirmed in game; moved to Game.
+  ItemTracker       Highlights dropped items.                        WORKING
+                    New 2026-11-29 (user asked for a highlight, not a
+                    count history). Screen-boxes every dropped item in
+                    Range with outline and optional fill; Filter
+                    matches the item id. The count label combines
+                    same-item stacks within the Advanced "Combine
+                    threshold" (default 1 block). Confirmed in game;
+                    moved to Game.
+  DurabilityWarning Warns when worn armour or the held item is      WORKING
+                    running low. Every decrease prints a chat line,
+                    e.g. 10% -> 9%, but only once the item is at or
+                    below the Threshold slider (1-100, default 20).
+                    Only the four worn armour slots and the selected
+                    hotbar slot are tracked. First sight/equip is a
+                    silent baseline, and switching held items re-
+                    baselines. Confirmed in game; moved to Game.
+  DeathLogger       Writes each death to a file.                     WORKING
+                    New 2026-11-29, fixed the same day. Logs the
+                    local time, dimension, x/y/z and the carried
+                    items to Latite/Deaths/deaths.txt, and chats a
+                    line with the time and position. Triggers on the
+                    health>0 to 0 transition, with a fallback for the
+                    player disappearing at the death screen.
+                    Confirmed in game; moved to Game.
+  MessageLogger     Chat log file.                                   WORKING
+                    New 2026-11-29. Appends to
+                    Latite/ChatLogs/chat-YYYY-MM-DD.txt, optional
+                    timestamps, colour codes stripped by default.
+                    The full path is announced in chat once per
+                    session. Confirmed in game; moved to Game.
+  TntTimer          Fuse countdown above primed TNT.                WORKING
+                    New 2026-11-29. Remaining time is Fuse ticks
+                    (default 80) minus the entity's ticksExisted.
+                    Confirmed in game; moved to Game.
   Zoom              Hold the key to zoom, with speed and smoothness. WORKING
   ToggleSneak       Sneak stays on until toggled off.                WORKING
   ToggleSprint      Sprint stays on until toggled off.               WORKING
   Fullbright        Gamma override.                                  WORKING
   LowHealthIndicator Full-screen vignette below a health threshold.  WORKING
-  Hitboxes          Entity boxes, Only players, eye line, looking-at
-                    line and Items. Hit indicator is vaulted.        WORKING
+  BlockOutline      Custom block outline and/or face overlay, with
+                    colour, alpha and thickness.                     WORKING
+  ChunkBorders      Chunk grid around the player, with an optional
+                    2-block wall grid on the current chunk.         WORKING
+  ThirdPersonNametag Your own nametag in third person.               WORKING
+                    REF game/ThirdPersonNametag.*; restores the game's
+                    skip jump when the module is turned off.
+  BehindYou         Hold the Key to use a chosen perspective, third   WORKING
+                    person front by default.
+  CommandShortcuts  Repeatable command/key rows, run without chat.    WORKING
   Freelook          Hold for third-person orbit; the player keeps
-                    turning underneath.                              NEEDS CHECK
-                    Camera confirmed in game; armed-toggle rework
-                    awaiting a check.
-  ItemTooltip       Durability and NBT tags in item tooltips.        VAULTED
-  ShulkerPreview    Contents of the hovered shulker box.             VAULTED
+                    turning underneath.                              WORKING
+                    Camera and armed hold confirmed in game.
+  Hitboxes          Entity boxes, Only players, eye line, looking-at
+                    line and Items.                                  WORKING
+                    Hit indicator colours the crosshair target via
+                    HitResult::hitPos; confirmed in game.
 
+TESTING
+  HealthIndicator   Health bar above entities, with Only players.   NEEDS CHECK
+                    New 2026-11-30 (user idea). Draws a compact
+                    health bar above each entity's head through
+                    WorldToScreen + D2D. The fill runs red -> yellow
+                    -> green with the health fraction (getHealth /
+                    getMaxHealth), on a dark rounded backing. Only
+                    players limits it to players; actors without an
+                    attributes component (items, boats) are skipped.
+                    Opacity slider (0.05-1, default 0.75) scales the
+                    fill and backing. Spectator/invisible actors are
+                    skipped; the 2026-11-30 solid-block occlusion check
+                    was removed because it hid every bar. Not retested
+                    in game yet; stays in Testing.
+  Nametags          Extra configurable info on player nametags.      NEEDS CHECK
+                    New 2026-11-30 (user idea). Writes the format
+                    string into the actor's nametag, not only into the
+                    rendered text, so Bedrock measures the black plate
+                    from the full line. The original tag is restored
+                    when the player leaves range or the module is
+                    disabled. Variables: {name}, {hp}, {maxhp}, {dist},
+                    {role}, {cps}, {ping}. CPS counts the target's
+                    AnimatePacket swings per second (Bedrock does not
+                    send their raw clicks); ping is still local.
+                    Settings: Format, Range, Only visible. Invisible/
+                    spectator players are skipped; with Only visible,
+                    players behind solid blocks are skipped.
+                    Not retested in game yet; stays in Testing.
+  OffhandKey        Swap the selected hotbar item with your offhand. ★ **NOT WORKING**
+                    New 2026-11-30 (user idea). Default key F; the
+                    module handles its own key and swaps once per
+                    press instead of toggling. It sends a silent
+                    Interact(OpenInventory), cancels the server's
+                    ContainerOpen, then swaps through ItemMove's
+                    hand-built Item Stack Request (containers 28
+                    hotbar, 34 offhand, 59 cursor). ArrowCycler in
+                    this same build already proved that path moves
+                    nothing in game, so this does nothing either.
+                    Parked with the yellow badge; a rework has to go
+                    through the game's own container manager so the
+                    client applies the response. Since Pass 143 the
+                    module registers no listeners, so the parked code
+                    sends no packets and cannot desync the inventory.
+  FastInventory     Instant Java-style inventory.                 NEEDS CHECK
+                    New 2026-11-30 (user idea). Opens the inventory
+                    on the same frame E is pressed by feeding a
+                    fabricated inventory ContainerOpen through the
+                    client's own packet handler, instead of waiting
+                    for the server's reply. The normal Interact still
+                    reaches the server, so item moves stay valid; the
+                    matching server open is swallowed. A late reply
+                    after a quick close is cancelled and answered
+                    with a close packet. While enabled it turns off
+                    Bedrock's Screen Animations setting (the
+                    slide/fade) and restores it on disable. Flarial's
+                    equivalent is known to desync on some servers
+                    such as Hive; if that happens, leave this in
+                    Testing. Not tested in game yet; stays in
+                    Testing.
+  ItemTooltip       Durability and NBT tags in item tooltips.   ★ **NOT WORKING**
+                    Unvaulted 2026-11-29; does not work in game.
+                    Parked like Arrow Cycler; the ClickGUI shows the
+                    yellow * NOT WORKING badge next to its name.
+  ShulkerPreview    Contents of the hovered shulker box.         ★ **NOT WORKING**
+                    Unvaulted 2026-11-29; does not work in game.
+                    Parked like Arrow Cycler; the ClickGUI shows the
+                    yellow * NOT WORKING badge next to its name.
+                    Debug info setting shows
+                    each hover stage (controller, record, slot, item,
+                    NBT) for troubleshooting. Player inventory only;
+                    chests and other containers are not resolved.
+  ArrowCycler       Cycles the arrow stacks in your inventory.   ★ **NOT WORKING**
+                    New 2026-11-29 (user idea): the module key (V)
+                    rotates every arrow stack into the next arrow
+                    slot so the crossbow loads the next type.
+                    REWORK OR SCRAP. Tried client-side setItem
+                    writes, the open container screen's take/place
+                    handler, and hand-built Item Stack Request
+                    packets (0x93) sent through PacketSender, the
+                    last one via the layout in modules/game/
+                    ItemMove.h read from 26.65 packet dumps. None
+                    of them moved a stack in game, so the server
+                    never accepted a move. Keep ItemMove.h as the
+                    reference if this is ever redone. All the debug
+                    output was stripped on 2026-11-29: no chat lines,
+                    no log spam, and the temporary PacketDump hook
+                    (which wrote %TEMP%\latite_itemstack_dump.txt
+                    and printed [PacketDump] chat lines) is deleted.
+  PlayerNotifier    Join and leave announcements and log.            NEEDS CHECK
+                    New 2026-11-29. Compares Level::getPlayerList
+                    once a tick, seeds silently on level change.
+                    Joins/leaves/ignore-self toggles plus a Log to
+                    file toggle that appends to
+                    Latite/PlayerLogs/players-YYYY-MM-DD.txt. Chat
+                    now uses the queued path, not display(). Not
+                    tested in game yet.
 
 MODULE SYSTEMS
 --------------
   Keybinds          Every module has a bindable Key. A hold module is
                     armed by its On/Off toggle and only activates while
                     its Key is held.                                   WORKING
+  .clearchat        Clears the client-side chat history through
+                    GuiData::messages. Alias .cc.                   NEEDS CHECK
   Config profiles   Config -> Profiles: create, name, save, load and
                     delete configs from the GUI.                      WORKING
+  Sidebar scroll    The ClickGUI tree scrolls inside its panel with
+                    the mouse wheel once expanded folders overflow
+                    the menu height.                              NEEDS CHECK
   HUD editor        Click-to-position HUD modules, per-module themes
                     and text formats.                                 WORKING
+                    Window/fullscreen fix 2026-11-29: HUD positions
+                    are rescaled per coordinate space (D2D pixels vs
+                    Minecraft units), zero-size frames from a swap
+                    chain resize are ignored, and storePos refuses to
+                    save positions against a 0x0 screen.
 
 
-NEXT UP: UNVAULT / PORT ORDER
------------------------------
+NEXT UP: PORT ORDER
+-------------------
 Latite already has these working on 1.26.65, so they come before every new
 module. Port one, build, check it in game, then move to the next.
 
-  1. Freelook                         DONE - NEEDS CHECK
+  1. Freelook                         DONE - WORKING
      Ported from REF game/Freelook.* on 2026-11-28, keeping our id
-     "freelook" and Key. The camera override is confirmed working; the
-     armed-toggle rework (off ignores the Key, on activates only while held)
-     is awaiting an in-game check.
+     "freelook" and Key. Camera and armed hold confirmed in game; moved
+     back to Modules -> Game on 2026-11-29.
 
-  2. Client Time & Weather            DONE - NEEDS CHECK
-     Kept our module, settings and config keys. The broken display/force
-     core was replaced with REF's GetTimeEvent/WeatherEvent path: Force
-     Client now applies the existing hour and Clear/Rain/Thunder settings
-     to the game, plus an optional sky/fog colour override. Awaiting an
-     in-game check.
+  2. Client Time & Weather            DONE - WORKING
+     Kept our module, settings and config keys. Force Client applies the
+     chosen hour through GetTimeEvent, and the optional sky/fog colour
+     override is kept. Weather forcing was removed on 2026-11-29 because
+     it never applied; live weather display works. Moved back to HUD.
 
-  3. Clock                            IDEA
+  3. Clock                            MERGED
      REF: hud/Clock.h / .cpp
-     Separate real-time clock HUD; still approved, but CTW already shows the
-     local time.
+     Merged into Client Time and Weather, which already shows the
+     local time. Skipped 2026-11-29.
 
+
+  Logs browser      ClickGUI Logs section (2026-11-29): a Logs
+                    folder in the sidebar with Death Logs, Message
+                    Logs and Player Logs pages. Each page lists the
+                    files in Latite/<folder> with modified time and
+                    size, opens a file in its default app and has an
+                    Open folder row. Reads the folders live; missing
+                    folders just show an empty state.
 
 REWORK QUEUE
 ------------
@@ -130,60 +323,244 @@ game before starting the next.
   carry the Latite reference source.)
 
 
+REQUESTED MODULES (APPROVED 2026-11-29)
+---------------------------------------
+Everything the user listed for a future build, kept here so nothing is lost.
+Status is IDEA unless noted. These come after the Latite port queue; when the
+Flarial fork path is supplied, port from it one at a time and check in game.
+
+QOL MODULE (one module, many configs)
+  QOL               Umbrella toggles for small annoyances, each an      IDEA
+                    independent config:
+                      Better hunger bar    saturation value in the
+                                           hunger bar, not just food.
+                      Compact chat         collapse repeated/spam chat
+                                           lines.
+                      Faster inventory     speed up item movement in the
+                                           inventory.
+                      Hurt color           recolour the red damage tint.
+                      Modern handling      modern movement handling.
+                      Null movement        cancel contradictory movement
+                                           keys.
+                      Limit unfocused FPS  cap FPS while unfocused.
+                      Mute chat keybind    key to mute chat.
+                      Release mouse keybind free the cursor without
+                                           opening a screen.
+                      Damage proof UI      no damage tint/shake on the UI.
+                      No item animations   skip the inventory item-move
+                                           animation.
+                      Disable mouse wheel  block hotbar scrolling.
+                      Low fire             lower/shrink the fire overlay.
+                      Inventory lock       lock inventory clicks.
+                      Minimal view bobbing reduce camera bobbing.
+                      Sens multiplier      scale mouse sensitivity.
+                      Clear scoreboard     hide the sidebar.
+
+HUD
+  Better scoreboard    Restyle/reorder the vanilla sidebar.            IDEA
+  Entity counter       Loaded entities, optionally by type.            WORKING
+                       Built 2026-11-29 as EntityCounter: {count} and a
+                       Players only toggle. Confirmed in game and moved
+                       to HUD. No type breakdown yet.
+  Experience info      Detailed XP: level, progress, total, rate.      BLOCKED
+                       No XP level, progress or total field in this
+                       fork's SDK and no getXpLevel signature, so it
+                       needs an offset dump before it can be built.
+  Item counter         Count of a chosen item across the inventory.    NEEDS CHECK
+                       Built 2026-11-29 as ItemCounter, labelling
+                       dropped items. Reworked the same day to group
+                       stacks of one type and sum their counts. The
+                       inventory variant (InventoryCounter) was deleted
+                       as pointless at the user's request.
+  Memory               Memory usage readout.                          NEEDS CHECK
+                       Built 2026-11-29 as the Memory HUD module.
+  Minimap              Top-down map with optional waypoints.           IDEA
+  Movable HUD          Move vanilla HUD elements (chat, hotbar, ...).  MERGED
+                       Same as approved idea 2 "Movable vanilla HUD".
+  MC GUI scale         Arbitrary GUI scale values.                    MERGED
+                       Same as L-16 GUI Scale Changer.
+  Pitch display        Pitch and yaw readout.                         NEEDS CHECK
+                       Built 2026-11-29 as PitchDisplay, pitch only;
+                       renamed to Pitch/Yaw Display with {pitch} and
+                       {yaw} and separate decimals sliders.
+  Potion HUD           Dedicated effect display with icons and timers. IDEA
+  Pot counter          Count of a chosen potion type.                 SKIPPED
+                       No potion API or potion module in this fork or
+                       in LatiteREF; needs item/NBT work first.
+  TNT timer            Fuse timer over primed TNT.                    WORKING
+                       Built 2026-11-29 as TntTimer; time comes from
+                       ticksExisted, not a fuse field. Confirmed in game
+                       and moved to Game.
+  Waypoints            Named world waypoints with distance and         IDEA
+                       on-screen markers.
+
+GAME
+  Auto perspective     Switch perspective on events (elytra, swim,      IDEA
+                       riding, ...).
+  Death logger         Record deaths (coords, killer, inventory) to a  NEEDS CHECK
+                       log. Built 2026-11-29 as DeathLogger; logs time,
+                       dimension, coords and inventory. Killer is not
+                       available in this SDK.
+                       Built 2026-11-29 as DeathLogger with coordinates,
+                       dimension and inventory; the killer is not
+                       recorded.
+  Durability warning   Warn when armour or tools are near breaking.     NEEDS CHECK
+                       Built 2026-11-29 as DurabilityWarning; now
+                       warns on any durability loss while worn/held.
+  Health indicator  Floating health bars above entities.            NEEDS CHECK
+                       Built 2026-11-30 as HealthIndicator; the bar
+                       replaced the first numeric version the same
+                       day. Only players toggle (off by default),
+                       Range, bar width/height, and an Opacity slider.
+                       Invisible/spectator actors are not shown. The
+                       solid-block occlusion check was removed after
+                       it hid every bar. Pass 140 fixed the attribute-
+                       map stride that made every health lookup null.
+                       Awaiting an in-game check.
+  Hive utils           Hive-specific helpers.                        IDEA
+  Item tracker         Track counts of chosen items over time.        NEEDS CHECK
+                       Rebuilt 2026-11-29 as a dropped-item
+                       highlighter (ItemTracker) on the user's
+                       request; the count-over-time idea is not
+                       implemented.
+  Offhand hotkey       Swap the offhand item with a key.        ★ **NOT WORKING**
+                       Built 2026-11-30 as OffhandKey; key F by
+                       default, one swap per press, via a temporary
+                       server-side inventory open/close. Does not
+                       move items because ItemMove's hand-built
+                       request is rejected; parked like ArrowCycler.
+  Nametags             Extra info on player nametags (hp, distance,
+                       role, cps, ping) via a format string.          NEEDS CHECK
+                       Built 2026-11-30 as Nametags; the full line
+                       is written to the actor so the plate fits it.
+                       Pass 140 fixed {hp}/{maxhp} through the same
+                       attribute-map stride correction.
+  Player notifier      Notify when chosen players join or leave.      NEEDS CHECK
+                       Built 2026-11-29 as PlayerNotifier; announces
+                       every player, with no chosen-player list.
+  Zeqa utilities       Zeqa-specific helpers.                        IDEA
+
+VISUAL
+  2D items             Dropped items face the camera instead of        IDEA
+                       spinning.
+  Animations           Animate the hotbar and the XP bar.              IDEA
+  Client optimizer     Optimise crystal/entity rendering (the user     IDEA
+                       wants the name "client optimizer").
+  Dynamic lighting     Light around the player/entities in the dark.   IDEA
+  Elytra roll          Realistic camera roll while gliding.            IDEA
+  FOV changer          FOV beyond the vanilla 30-110 limits.           IDEA
+  Glint utils          Enchant glint colour, speed, opacity, texture. IDEA
+  Item physics         Dropped items fall and tumble.                  IDEA
+  Item scaler          Scale held/dropped/UI items.                   IDEA
+  Particle multiplier  Scale particle counts.                         IDEA
+  Shader loader        Load external shader packs.                    IDEA
+  Smooth pearl         Smooth camera on a pearl teleport.             IDEA
+  Swing animation      Custom swing animation.                        IDEA
+  View model           Held-item position/scale/rotation editor.      IDEA
+
+MISC
+  Message logger       Log chat messages to a file.                   WORKING
+                       Built 2026-11-29 as MessageLogger.
+                       2026-11-30: only logs while enabled; no longer
+                       announces its log path in chat every session.
+  Pack changer         Change resource packs while in game.           IDEA
+
 LATITE PORT QUEUE (APPROVED)
 ---------------------------------------
 All 31 entries below are approved. REF root:
 C:\dev\LatiteREF\src\client\feature\module\modules. Paths below are relative
 to it. Status is IDEA until the port is built and checked in game.
 
-  L-01  Auto GG                                IDEA
+  L-01  Auto GG                                PARKED
         REF misc/AutoGG.*
         Sends the server's GG message at the end of a game; verify the
         per-server detection.
+        Built 2026-11-29 as AutoGG and then parked the same day: the
+        user wants Hive-only Auto GG handled later, as its own task.
+        The source stays in modules/game/AutoGG.* but is not registered
+        in ModuleManager, so it does not appear in the ClickGUI. When
+        it is picked up again, keep the Hive hardcode rather than the
+        All-servers trigger.
 
-  L-02  Behind You                             IDEA
+  L-02  Behind You                             NEEDS CHECK
         REF game/BehindYou.*
-        Tap the Key to snap the view 180 degrees behind you (and back).
+        Hold the module's Key to switch to the chosen perspective (third
+        person front by default, so you can see what is behind you);
+        releasing the Key returns to your own view.
+        Implemented 2026-11-29: the Key is handled as a hold, and the
+        Perspective setting picks Third Person Front, Third Person Back or
+        First Person. Awaiting an in-game check.
 
-  L-03  Block Overlay / Block Outline          IDEA
+  L-03  Block Outline/Overlay                 WORKING
         REF visual/BlockOutline.*
         Colour and shape of the block selection outline. Replaces the older
         approved "custom block outline" idea;
         LevelRendererPlayer::renderOutlineSelection already exists in our SDK.
+        Implemented 2026-11-29: cancels the vanilla selection and draws a
+        custom outline (Render Through, Conform to block shape, Outline
+        colour/alpha, and a Thickness slider from 0.01 to 0.2 blocks) plus an
+        optional all-face or selected-face Overlay with its own colour/alpha.
+        Conform uses BlockType::getOutline, so signs and other non-full blocks
+        match vanilla; it falls back to the full block if the call fails. The
+        colour picker's alpha is applied through shaderColor. Awaiting a check
+        of the new shape toggle.
 
-  L-04  Bow Indicator                          IDEA
+  L-04  Bow Indicator                          WORKING
         REF hud/BowIndicator.*
         Draw/pull indicator while a bow is being charged.
+        Ported 2026-11-29 as a HUD module: text mode shows the charge
+        percentage with the usual plate options, and Visual indicator swaps in
+        a filling bar (Color, Background color, Horizontal, Hide when charged,
+        Length, Width, Radius, Padding). Charge comes from the main-hand
+        bow/crossbow/trident and the game's use-duration ticks; the crossbow
+        uses its own duration so Quick Charge is included. Full charge color
+        recolours the bar fill or the text at 100%. Confirmed in game; moved to
+        Modules -> HUD.
 
   L-05  Break Indicator                        IDEA
         REF hud/BreakIndicator.*
         Progress overlay for the block being mined.
 
-  L-06  Chunk Borders                          IDEA
+  L-06  Chunk Borders                          WORKING
         REF visual/ChunkBorders.*
         Lines on chunk edges, drawn through the world renderer. Replaces the
         older approved "chunk borders" idea.
+        Implemented 2026-11-29: vertical boundaries for the 3x3 chunks
+        around the player from Y -64 to 320, plus an optional 2-block grid
+        on the current chunk's walls. Render Through and Color settings.
+        Confirmed in game; moved to Modules -> Game.
 
   L-07  Cinematic Camera                       IDEA
         REF game/CinematicCamera.*
         Smooth camera movement/paths for screenshots and clips.
 
-  L-08  Clock                                  IDEA
+  L-08  Clock                                  MERGED
         REF hud/Clock.*
-        Current real time HUD; CTW already shows local time, so low priority.
+        Skipped 2026-11-29: Client Time and Weather already shows the
+        local time, so a separate Clock module is redundant.
 
-  L-09  Command Shortcuts                      IDEA
+  L-09  Command Shortcuts                      NEEDS CHECK
         REF misc/CommandShortcuts.*
-        Bind a command to a Key and run it without opening chat.
+        Bind commands or chat messages to their own keys and run them
+        without opening chat.
+        Implemented 2026-11-28: the On/Off toggle arms it; repeatable rows
+        each hold a Command and a Key, + adds a row (max 16), X deletes one,
+        and right-clicking a Key clears it. Each key runs its own line through
+        CommandManager (client prefix goes local, / goes to the server, plain
+        text to chat). Auto-repeat is suppressed and keys are inert in menus.
+        The old single command/key setting migrates into the first row.
+        Vanilla abbreviations were removed. Awaiting an in-game check.
 
   L-10  Custom Coordinates                     IDEA
         REF hud/CustomCoordinates.*
         ADDITION to our Coordinates, not a new module: add biome and the
         extra fields REF shows to the existing Coordinates settings/HUD.
 
-  L-11  Direction                              IDEA
+  L-11  Direction                              NEEDS CHECK
         REF hud/DirectionHud.*
         Compass/direction readout.
+        Implemented 2026-11-29 as DirectionHUD: {direction} and
+        {degrees}, N/NE/E/... labels. Awaiting an in-game check.
 
   L-12  Discord RPC                            IDEA
         REF misc/DiscordPresence.*
@@ -195,10 +572,11 @@ to it. Status is IDEA until the port is built and checked in game.
         Its time, weather and fog-colour hook core now lives inside Client
         Time & Weather; do not build a second module.
 
-  L-14  Frame Time Display                     IDEA
+  L-14  Frame Time Display                     NEEDS CHECK
         REF hud/FrameTimeDisplay.*
-        CONFIG in our FPSCounter, not a module: add a frame-time/ms readout
-        option or mode to the existing FPS module.
+        CONFIG in our FPSCounter, not a module.
+        Implemented 2026-11-29: {ms} Text Output variable plus a Show
+        frame time toggle that appends "(x.x ms)". Awaiting a check.
 
   L-15  Freelook                               NEEDS CHECK
         REF game/Freelook.*
@@ -246,26 +624,33 @@ to it. Status is IDEA until the port is built and checked in game.
         REF hud/TabList.*
         Custom tab/player list with REF's hide-modules-while-open option.
 
-  L-26  Server Display                         IDEA
+  L-26  Server Display                         WORKING
         REF hud/ServerDisplay.*
         Server name/IP readout.
+        Implemented 2026-11-29: Show port (hide 19132 / always / never),
+        Prefer server name and a Text Output pattern. Confirmed 2026-11-29.
 
   L-27  Skin Stealer                           IDEA
         REF misc/SkinStealer.*
         Save or copy another player's skin; verify the file-picker path on
         1.26.65 before porting.
 
-  L-28  Speed Display                          IDEA
+  L-28  Speed Display                          WORKING
         REF hud/SpeedDisplay.*
         Current movement speed readout.
+        Implemented 2026-11-29: Decimals (0-3), Include vertical speed
+        and a Text Output pattern with {speed}. Confirmed in game 2026-11-29.
 
   L-29  Text / Command Hotkey                  IDEA
         REF game/TextHotkey.*
         Send a configured chat message or command from a Key.
 
-  L-30  Third Person Nametag                   IDEA
+  L-30  Third Person Nametag                   NEEDS CHECK
         REF game/ThirdPersonNametag.*
         Show the nametag in third person.
+        Implemented 2026-11-29: the game's two-byte short jump that skips
+        the local player's nametag is NOPed while enabled and restored on
+        disable. Awaiting an in-game check.
 
   L-31  WAILA                                  IDEA
         REF hud/WAILA.*
@@ -283,7 +668,7 @@ CLIENT FEATURES (NOT MODULES), APPROVED EARLIER
      Fuzzy jump to any module or setting from anywhere. The node tree and the
      settings renderer already exist.
 
-  3. Plugins tab (community market)            IDEA
+  3. Plugins tab (community market)            NEEDS CHECK
      REF's ClickGUI "Plugins" tab is a market browser, not a folder viewer.
      Opening/rebuilding it calls PluginManager::fetchPluginsFromMarket(),
      which GETs
@@ -295,15 +680,35 @@ CLIENT FEATURES (NOT MODULES), APPROVED EARLIER
      Our fork already carries fetchPluginsFromMarket(), installScript() and
      isPluginInstalled() in src/client/script/PluginManager.*, and the
      LatiteScripting repository is the same one our .plugin command uses.
-     Only the ClickGUI surface is missing: add a Plugins node/tab beside
-     Modules -> Scripts that lists name/author/description, shows Install or
-     Installed, calls installScript on click and refreshes the list. No new
-     downloader or endpoint is needed.
+     Implemented 2026-11-28 as a top-level Plugins node in the ClickGUI tree:
+     cached market list with search and Refresh, author/version/description,
+     and Install/Installed buttons using installScript. Awaiting an in-game
+     check. No new downloader or endpoint was needed.
+     Uninstall added 2026-11-29: an installed plugin shows a red
+     Uninstall button, click once to arm (Confirm) and again to
+     unload it and delete Latite/Plugins/<id>. fetchPlugins() also
+     scans the local Plugins folder (plugin.json for name/author)
+     and the market list merges installed folders it does not know
+     about, so delisted or hand-installed plugins can be removed
+     too, even if the market fetch fails.
+     Crash fixed and freeze removed 2026-11-29: the uninstall is
+     queued to the game thread (queueUninstall, drained in
+     runScriptingOperations) instead of unloading Chakra from the
+     ClickGUI click, and the market fetch runs on a background
+     thread while the local installed list is built instantly and
+     sorted to the top.
 
+TESTING AND NOT WORKING
+-----------------------
+Modules -> Testing is the holding area for everything not yet confirmed in
+game; those modules are listed above. Move a module into Game or HUD when its
+check passes.
 
-VAULTED
--------
-Client Time & Weather has been unvaulted and its core ported; it is now in
-HUD above, awaiting an in-game check. Freelook is unvaulted and in GAME
-above. Shulker Preview, Item Tooltip and the Hitboxes hit indicator have no
-scheduled work and remain indexed in "Vaulted Modules and Settings.txt".
+Modules -> NOT WORKING is the home for modules that do not work at all. It
+stays hidden in the ClickGUI until "NOT WORKING tab" is enabled in
+Config -> Client; that setting's description states plainly that nothing in
+the tab works and it is strictly for development. A module moves there
+automatically when its constructor calls markNotWorking(), which also adds
+the yellow * NOT WORKING badge. Arrow Cycler, Item Tooltip, Shulker Preview
+and Offhand Key are there now and should be scrapped or fully redone.
+Nothing is vaulted; the old vault index was deleted.

@@ -6,7 +6,9 @@
 #include "client/localization/LocalizeString.h"
 #include "client/feature/module/Module.h"
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <mutex>
 #include <functional>
 #include <map>
 #include <memory>
@@ -14,6 +16,8 @@
 #include <set>
 #include <string>
 #include <vector>
+
+class CommandShortcuts;
 
 class ClickGUI : public Screen {
 public:
@@ -59,6 +63,8 @@ private:
         HudGroup,    // HUD modules plus a shortcut to the HUD editor
         SettingGroup, // one MenuOptions page (brand, plate, colours, ...)
         Profiles,     // saved config snapshots
+        Plugins,      // community plugin market
+        LogFileList,  // one folder of Latite log files
     };
 
     struct GuiNode {
@@ -67,8 +73,11 @@ private:
         NodeKind kind = NodeKind::Folder;
         Module::Category category = Module::GAME;
         std::string settingGroup; // used by NodeKind::SettingGroup
+        std::string logFolder;    // used by NodeKind::LogFileList
         std::vector<GuiNode> children;
         bool expanded = true;
+        // Sidebar row only appears while the client setting allows it.
+        bool requiresNotWorkingTab = false;
     };
 
     struct GuiItem {
@@ -141,6 +150,8 @@ private:
 
     std::map<Setting*, std::shared_ptr<TextBox>> settingBoxes = {};
     std::map<Setting*, float> dropdownAnimations = {};
+    // After the plus button adds a row, the next draw focuses its text box.
+    Setting* shortcutCommandFocus = nullptr;
 
     Setting* activeSetting = nullptr;
     Setting* dropdownSetting = nullptr;
@@ -215,11 +226,38 @@ private:
 
     std::optional<std::string> jumpModule;
 
+    // Market data is copied out of PluginManager::PluginInfo so this header
+    // does not have to pull in the scripting headers.
+    struct MarketPlugin {
+        std::string id;
+        std::wstring name;
+        std::wstring author;
+        std::wstring version;
+        std::wstring desc;
+        bool installed = false;
+    };
+    std::vector<MarketPlugin> marketPlugins;
+    bool marketLoaded = false;
+    // First click arms Uninstall, the second one removes the plugin.
+    std::string pendingUninstallPlugin;
+
+    // The market fetch runs on a background thread so opening the page does
+    // not freeze on the network. Local installed plugins are listed first and
+    // immediately; market results are merged in when they arrive.
+    struct MarketFetchState {
+        std::mutex mutex;
+        std::vector<MarketPlugin> plugins;
+        std::atomic<bool> done { false };
+        std::atomic<bool> running { false };
+    };
+    std::shared_ptr<MarketFetchState> marketFetch;
+
     // Sidebar hierarchy and its persisted state.
     std::vector<GuiNode> tree;
     std::string selectedNodeId;
     std::set<std::string> expandedModules;
     std::set<std::string> expandedVisuals;
+    std::set<std::string> expandedAdvanced;
     // One layout for every page: changing it anywhere changes it everywhere.
     GuiLayout globalLayout = GuiLayout::Grid;
 
@@ -227,6 +265,9 @@ private:
 
     // Motion: hover/press interpolation per control kind, collapse animation.
     float sidebarAnim = 1.f;
+    // Vertical scroll of the sidebar tree when it is taller than the panel.
+    float sidebarScroll = 0.f;
+    float sidebarScrollMax = 0.f;
     float panelAnim = 0.f;
     float hoverAnim = 0.f;
 
@@ -247,6 +288,7 @@ private:
     // Height of a node's children as currently laid out, i.e. honouring the
     // collapsed state of nested folders instead of their full static height.
     [[nodiscard]] float subtreeHeight(GuiNode& node, float rowHeight) const;
+    [[nodiscard]] float treeContentHeight(GuiNode& node, float rowHeight) const;
     static bool nodeContains(GuiNode const& node, std::string const& id);
     std::string firstVisibleLeaf(std::vector<GuiNode>& nodes);
     void redirectAfterCollapse(GuiNode const& collapsed);
@@ -273,6 +315,7 @@ private:
     GuiNode* findNode(std::vector<GuiNode>& nodes, std::string const& id);
     GuiNode* selectedNode();
     void selectNode(std::string const& id);
+    bool isNodeHidden(GuiNode const& node) const;
     std::string nodeIdForCategory(Module::Category category) const;
     void rebuildFlatNodes();
 
@@ -289,6 +332,12 @@ private:
     void renderLayoutSelector(D2DUtil& dc, d2d::Rect const& bounds, GuiNode& node, Vec2 const& cursorPos);
     void renderItems(D2DUtil& dc, GuiNode& node, d2d::Rect const& region, Vec2 const& cursorPos);
     void renderProfiles(D2DUtil& dc, d2d::Rect const& region, Vec2 const& cursorPos);
+    void renderLogs(D2DUtil& dc, d2d::Rect const& region, Vec2 const& cursorPos, std::string const& folderName);
+    void loadMarketPlugins();
+    void startMarketFetch();
+    void pollMarketFetch();
+    void sortMarketPlugins();
+    void renderPlugins(D2DUtil& dc, d2d::Rect const& region, Vec2 const& cursorPos);
     void drawProfileDialog(D2DUtil& dc);
     void openProfileDialog();
     void closeProfileDialog();
@@ -306,5 +355,7 @@ private:
     bool resetSettingToDefault(class Setting& set);
 
     void drawToggle(D2DUtil& dc, d2d::Rect const& rc, bool enabled, float hoverT, void const* owner);
+    float drawCommandShortcutRows(D2DUtil& dc, CommandShortcuts* mod, float left, float right, float y,
+                                  Vec2 const& cursorPos);
     float drawModuleCard(D2DUtil& dc, Module* mod, d2d::Rect const& tile, Vec2 const& cursorPos);
 };

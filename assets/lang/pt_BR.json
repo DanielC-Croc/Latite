@@ -262,7 +262,7 @@
     "client.module.movableScoreboard.name": "Pontuação movível",
     "client.module.movableScoreboard.desc": "Fazer a pontuação movível.",
     "client.module.commandShortcuts.name": "Atalho de comando",
-    "client.module.commandShortcuts.desc": "Atalho para comandos como /gmc: /gms: etc.",
+    "client.module.commandShortcuts.desc": "Bind commands or chat messages to their own keys without opening chat.",
     "client.module.debugInfo.name": "Info de depuração Java",
     "client.module.debugInfo.desc": "Mostrar informações úteis de depuração.",
     "client.module.nickname.name": "Apelido",

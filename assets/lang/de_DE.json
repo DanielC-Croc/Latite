@@ -321,7 +321,7 @@
     "client.module.movableScoreboard.name": "Bewegliche Anzeigetafel",
     "client.module.movableScoreboard.desc": "Macht die Anzeigetafel beweglich.",
     "client.module.commandShortcuts.name": "Kurzbefehle",
-    "client.module.commandShortcuts.desc": "Kurzbefehle für Befehle wie /gmc: /gms: etc.",
+    "client.module.commandShortcuts.desc": "Bind commands or chat messages to their own keys without opening chat.",
     "client.module.discordPresence.name": "Discord Präsenz",
     "client.module.discordPresence.desc": "Zeigt deine aktuelle Latite Client Sitzung in Discord.",
     "client.module.debugInfo.name": "Java-Debug-Bildschirm",

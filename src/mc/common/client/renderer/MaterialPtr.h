@@ -20,5 +20,10 @@ namespace SDK {
         static std::shared_ptr<MaterialPtr> createMaterial(const HashedString& name);
         static MaterialPtr* getSelectionBoxMaterial();
         static MaterialPtr* getSelectionOverlayMaterial();
+        // Colored, blended, double-sided geometry that is still depth-tested
+        // against the world. Used for custom selection outlines and overlays
+        // whose alpha comes from shaderColor rather than a fixed material
+        // texture.
+        static MaterialPtr* getColoredDepthMaterial();
     };
 }

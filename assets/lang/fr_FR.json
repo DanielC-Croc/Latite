@@ -321,7 +321,7 @@
     "client.module.movableScoreboard.name": "Scoreboard déplaçable",
     "client.module.movableScoreboard.desc": "Rend le tableau des scores déplaçable.",
     "client.module.commandShortcuts.name": "Utiliser des raccourcis pour les commandes",
-    "client.module.commandShortcuts.desc": "Raccourcis pour les commandes du genre : /gmc, /gms, etc.",
+    "client.module.commandShortcuts.desc": "Bind commands or chat messages to their own keys without opening chat.",
     "client.module.discordPresence.name": "Statut Discord (RPC)",
     "client.module.discordPresence.desc": "Affiche votre session Latite sur votre profil Discord.",
     "client.module.debugInfo.name": "Interface d'informations de la version Java",

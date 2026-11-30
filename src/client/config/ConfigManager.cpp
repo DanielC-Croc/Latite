@@ -2,9 +2,12 @@
 #include <algorithm>
 #include <cwchar>
 #include <cwctype>
+#include <fstream>
+#include <iterator>
 #include "ConfigManager.h"
 #include "client/Latite.h"
 #include "client/feature/module/ModuleManager.h"
+#include "util/Util.h"
 
 namespace {
     std::optional<bool> getLegacyDetectLanguageValue(SettingGroup& group) {
@@ -39,7 +42,40 @@ ConfigManager::ConfigManager() {
 }
 
 bool ConfigManager::loadMaster() {
-    return load(masterConfig);
+    if (!load(masterConfig)) return false;
+
+    // Reopen the profile that was active when the client last ran. Without
+    // this every injection silently fell back to default.json, so the profile
+    // the user picked appeared to reset every session.
+    const std::wstring remembered = readActiveProfileMarker();
+    if (remembered.empty() || _wcsicmp(remembered.c_str(), L"default") == 0) return true;
+
+    // The marker is a plain text file; never let a hand-edited name escape the
+    // Configs folder.
+    if (remembered.find_first_of(L"\\/:") != std::wstring::npos) {
+        clearActiveProfileMarker();
+        return true;
+    }
+
+    std::error_code ec;
+    const auto path = profilePath(remembered);
+    if (!std::filesystem::is_regular_file(path, ec) || ec) {
+        clearActiveProfileMarker();
+        return true;
+    }
+
+    auto profile = std::make_shared<Config>(path);
+    if (!load(profile)) {
+        // A broken profile must not leave the client on partially applied
+        // settings; the default config is already loaded.
+        loadedConfig = masterConfig;
+        Logger::Warn("Could not load active profile \"{}\", using the default config",
+                     util::WStrToStr(remembered));
+        return true;
+    }
+
+    Logger::Info("Loaded active profile \"{}\"", util::WStrToStr(remembered));
+    return true;
 }
 
 void ConfigManager::applyLanguageConfig(std::string_view languageSettingName) {
@@ -131,13 +167,19 @@ std::vector<std::wstring> ConfigManager::getProfiles() const {
         if (entry.path().extension() != L".json") continue;
 
         auto name = entry.path().stem().wstring();
-        if (_wcsicmp(name.c_str(), L"default") == 0) continue;
         names.push_back(std::move(name));
     }
 
     std::sort(names.begin(), names.end(), [](std::wstring const& left, std::wstring const& right) {
         return _wcsicmp(left.c_str(), right.c_str()) < 0;
     });
+
+    // "default" is a real, editable profile now, so show it at the top of the
+    // list instead of hiding it.
+    auto const defaultIt = std::find_if(names.begin(), names.end(), [](std::wstring const& name) {
+        return _wcsicmp(name.c_str(), L"default") == 0;
+    });
+    if (defaultIt != names.end()) std::rotate(names.begin(), defaultIt, defaultIt + 1);
     return names;
 }
 
@@ -161,7 +203,7 @@ std::wstring ConfigManager::profileNameError(std::wstring const& rawName) const 
     if (stem == L"CON" || stem == L"PRN" || stem == L"AUX" || stem == L"NUL" || numberedDevice) {
         return L"That name is reserved by Windows.";
     }
-    if (_wcsicmp(name.c_str(), L"default") == 0) return L"\"default\" is reserved for the default config.";
+    if (_wcsicmp(name.c_str(), L"default") == 0) return L"\"default\" is already an existing profile.";
     if (profileExists(name)) return L"A profile with that name already exists.";
 
     return {};
@@ -180,7 +222,7 @@ bool ConfigManager::isProfileLoaded(std::wstring const& rawName) const {
 
 bool ConfigManager::deleteProfile(std::wstring const& rawName) {
     const std::wstring name = normalizeProfileName(rawName);
-    if (name.empty()) return false;
+    if (name.empty() || _wcsicmp(name.c_str(), L"default") == 0) return false;
 
     const auto path = profilePath(name);
     std::error_code ec;
@@ -196,8 +238,9 @@ bool ConfigManager::deleteProfile(std::wstring const& rawName) {
     }
 
     // Deleting the active profile must not leave later saves pointed at the
-    // removed file, so fall back to the default config.
+    // removed file, so forget it and fall back to the default config.
     if (wasLoaded) {
+        clearActiveProfileMarker();
         auto defaultConfig = std::make_shared<Config>(getUserPath() / L"default.json");
         if (load(defaultConfig)) masterConfig = defaultConfig;
         applyGlobalConfig();
@@ -229,11 +272,41 @@ bool ConfigManager::loadUserConfig(std::wstring const& name) {
         return false;
     }
     auto config = std::make_shared<Config>(path);
-    return load(std::move(config));
+    if (!load(std::move(config))) return false;
+    // Remember the file that was actually opened, so a name given without the
+    // ".json" suffix reopens the same profile on the next injection.
+    writeActiveProfileMarker(loadedConfig->getPath().stem().wstring());
+    return true;
 }
 
 std::filesystem::path ConfigManager::getUserPath() const {
     return util::GetLatitePath() / "Configs";
+}
+
+std::filesystem::path ConfigManager::activeProfileMarkerPath() const {
+    return getUserPath() / L"last-profile.txt";
+}
+
+std::wstring ConfigManager::readActiveProfileMarker() const {
+    std::ifstream ifs(activeProfileMarkerPath(), std::ios::binary);
+    if (!ifs) return {};
+
+    std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    if (raw.size() >= 3 && static_cast<unsigned char>(raw[0]) == 0xEF &&
+        static_cast<unsigned char>(raw[1]) == 0xBB && static_cast<unsigned char>(raw[2]) == 0xBF) {
+        raw.erase(0, 3);
+    }
+    return normalizeProfileName(util::StrToWStr(raw));
+}
+
+void ConfigManager::writeActiveProfileMarker(std::wstring const& name) const {
+    std::ofstream ofs(activeProfileMarkerPath(), std::ios::trunc | std::ios::binary);
+    if (ofs) ofs << util::WStrToStr(name);
+}
+
+void ConfigManager::clearActiveProfileMarker() const {
+    std::error_code ec;
+    std::filesystem::remove(activeProfileMarkerPath(), ec);
 }
 
 bool ConfigManager::load(std::shared_ptr<Config> cfg) {

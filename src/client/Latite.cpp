@@ -16,6 +16,7 @@
 
 #include "config/ConfigManager.h"
 #include "misc/ClientMessageQueue.h"
+#include "misc/InFlight.h"
 #include "misc/TempStorage.h"
 #include "input/Keyboard.h"
 #include "memory/hook/Hooks.h"
@@ -81,6 +82,22 @@ namespace {
 
     DWORD WINAPI ejectThread(LPVOID module) {
         std::this_thread::sleep_for(250ms);
+
+        // Detached plugin/market threads and in-flight events or frames run
+        // code from this DLL. Unmapping it underneath them crashes the game,
+        // so wait for everything to drain first. If something is stuck, keep
+        // the DLL loaded: the client is already inert (hooks disabled and
+        // renderer shut down), so this is a safe no-op rather than a crash.
+        for (int i = 0; i < 100 && !inflight::idle(); ++i) {
+            std::this_thread::sleep_for(50ms);
+        }
+
+        if (!inflight::idle()) {
+            Logger::Warn("Not unloading Latite: background client work is still running.");
+            return 0;
+        }
+
+        std::this_thread::sleep_for(100ms);
         FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
     }
 
@@ -350,46 +367,15 @@ BOOL WINAPI DllMainImpl(HINSTANCE hinstDLL, // handle to DLL module
         DisableThreadLibraryCalls(hinstDLL);
         CloseHandle(CreateThread(nullptr, 0, startThread, hinstDLL, 0, nullptr));
     } else if (fdwReason == DLL_PROCESS_DETACH) {
-        if (reserved != nullptr) {
-            hasInjected = false;
-            return TRUE;
-        }
-
-        // Remove singletons
-
-        Latite::getHooks().disable();
-
-        // Wait for all running hooks accross different threads to stop executing
-        std::this_thread::sleep_for(200ms);
-
-        if (!Latite::get().isEjectReadyForRenderThread()) {
-            Latite::getConfigManager().saveCurrentConfig();
-        }
-
-        Latite::getKeyboard().~Keyboard();
-        Latite::getModuleManager().~ModuleManager();
-        Latite::getClientMessageQueue().~ClientMessageQueue();
-        Latite::getCommandManager().~CommandManager();
-        Latite::getSettings().~SettingGroup();
-        Latite::getHooks().~LatiteHooks();
-        Latite::getEventing().~Eventing();
-        Latite::getRenderer().~Renderer();
-        Latite::getAssets().~Assets();
-        std::launder(reinterpret_cast<ChatSuggestions*>(chatSuggestionsBuf))->~ChatSuggestions();
-        Latite::getScreenManager().~ScreenManager();
-        Latite::getPluginManager().~PluginManager();
-        Latite::getNotifications().~Notifications();
-        Latite::get().~Latite();
-        LatiteTemp::cleanup();
-
-        MH_Uninitialize();
-
+        // Do no teardown here. When the game exits, this runs under the loader
+        // lock after the other threads have been terminated; disabling MinHook,
+        // releasing D3D objects or destroying the client singletons can block
+        // on a thread or lock that will never run again, which froze Minecraft
+        // on quit. The OS reclaims the process memory anyway. Eject already
+        // does the real cleanup and unmaps this DLL through
+        // FreeLibraryAndExitThread, which arrives here with reserved != null.
         hasInjected = false;
-        Logger::Info("Latite Client detached.");
-
-#ifdef LATITE_CRASH_REPORTING
-        DebugExceptionHandler::Uninstall();
-#endif
+        return TRUE;
     }
     return TRUE; // Successful DLL_PROCESS_ATTACH.
     END_ERROR_HANDLER
@@ -779,6 +765,15 @@ void Latite::initSettings() {
                                              LocalizeString::get("client.settings.menuStopsMovement.desc"));
         set->value = &this->menuStopsMovement;
         set->defaultValue = BoolValue(true);
+        this->getSettings().addSetting(set);
+    }
+
+    {
+        auto set = std::make_shared<Setting>("notWorkingTab",
+                                             LocalizeString::get("client.settings.notWorkingTab.name"),
+                                             LocalizeString::get("client.settings.notWorkingTab.desc"));
+        set->value = &this->notWorkingTab;
+        set->defaultValue = BoolValue(false);
         this->getSettings().addSetting(set);
     }
 

@@ -85,7 +85,14 @@ HRESULT __stdcall DXHooks::SwapChain_Present(IDXGISwapChain* chain, UINT SyncInt
         auto lock = renderer.lock();
         if (!renderer.isResizeInProgress()) {
             if (renderer.hasInitialized()) {
-                renderer.render();
+                // A fullscreen/windowed switch may present a brand new chain
+                // without resizing the old one. Draw into that chain's targets,
+                // never the previous ones.
+                if (renderer.isGameSwapChain(chain)) {
+                    renderer.render();
+                } else {
+                    renderer.reinit();
+                }
             } else {
                 renderer.init(chain);
             }

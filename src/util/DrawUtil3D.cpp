@@ -106,6 +106,19 @@ void MCDrawUtil3D::fillQuad(Vec3 p1, Vec3 p2, Vec3 p3, Vec3 p4, d2d::Color const
     tess->vertex(a.x, a.y, a.z);
 }
 
+void MCDrawUtil3D::fillQuadSingleSided(Vec3 p1, Vec3 p2, Vec3 p3, Vec3 p4, d2d::Color const& color) {
+    auto scn = screenContext;
+    auto tess = scn->tess;
+    *scn->shaderColor = Color(1.f, 1.f, 1.f, 1.f);
+    tess->begin(SDK::Primitive::Quad, 4);
+    tess->color(color);
+
+    const Vec3& origin = levelRenderer->getLevelRendererPlayer()->getOrigin();
+    for (Vec3 const& p : { p1, p2, p3, p4 }) {
+        tess->vertex(p.x - origin.x, p.y - origin.y, p.z - origin.z);
+    }
+}
+
 void MCDrawUtil3D::drawBox(AABB const& bb, d2d::Color const& color) {
     auto scn = screenContext;
     auto tess = scn->tess;

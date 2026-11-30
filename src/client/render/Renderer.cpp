@@ -6,6 +6,7 @@
 #include "client/event/events/RendererCleanupEvent.h"
 #include "client/event/events/RendererInitEvent.h"
 #include "client/Latite.h"
+#include "client/misc/InFlight.h"
 
 namespace {
     const char* commandQueueTypeName(D3D12_COMMAND_LIST_TYPE type) noexcept {
@@ -105,6 +106,14 @@ bool Renderer::init(IDXGISwapChain* chain) {
     if (!chain) {
         Logger::Warn("Renderer init called with a null swap chain");
         return false;
+    }
+
+    // A windowed/fullscreen switch can hand the game a new swap chain without
+    // resizing the old one. Targets from the previous chain cannot be used with
+    // the new one, so drop them before querying the new chain.
+    if (swapChain4 && gameSwapChain != chain) {
+        releaseAllResources(true, false);
+        hasInit.store(false, std::memory_order_release);
     }
 
     this->gameSwapChain = chain;
@@ -291,6 +300,15 @@ bool Renderer::init(IDXGISwapChain* chain) {
                                                  d2dCtx.GetAddressOf()));
     d2dCtx->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
+    // The swap chain's real buffer count changes when the game switches
+    // windowed <-> fullscreen. Creating targets for a hardcoded count made
+    // GetBuffer() fail on the new chain (or left GetCurrentBackBufferIndex()
+    // pointing past the targets), which escaped as an exception in Present.
+    DXGI_SWAP_CHAIN_DESC1 chainDesc {};
+    if (SUCCEEDED(swapChain4->GetDesc1(&chainDesc)) && chainDesc.BufferCount > 0 && chainDesc.BufferCount <= 4) {
+        bufferCount = static_cast<int>(chainDesc.BufferCount);
+    }
+
     renderTargets.clear();
     d3d11Targets.clear();
     for (int i = 0; i < bufferCount; i++) {
@@ -392,10 +410,20 @@ std::unique_lock<std::recursive_mutex> Renderer::lock() {
 }
 
 void Renderer::render() {
-    if (gameDevice12) {
-        ThrowIfFailed(gameDevice12->GetDeviceRemovedReason());
-    } else {
-        ThrowIfFailed(gameDevice11->GetDeviceRemovedReason());
+    inflight::Scope inFlight;
+
+    // A windowed/fullscreen switch can remove the device. Throwing from here
+    // would escape into the game's Present call and take the game down, so
+    // drop the stale targets and let the next frame initialize against the
+    // replacement swap chain/device.
+    const HRESULT deviceReason = gameDevice12 ? gameDevice12->GetDeviceRemovedReason()
+                                : gameDevice11 ? gameDevice11->GetDeviceRemovedReason()
+                                               : E_FAIL;
+    if (FAILED(deviceReason)) {
+        Logger::Warn("D3D device is no longer usable (hr=0x{:08X}); reinitializing the renderer.",
+                     static_cast<unsigned>(deviceReason));
+        reinit();
+        return;
     }
 
     if (shouldReinit.exchange(false, std::memory_order_acq_rel)) {
@@ -411,7 +439,14 @@ void Renderer::render() {
 
     if (!hasInit.load(std::memory_order_acquire)) return;
 
-    auto idx = swapChain4->GetCurrentBackBufferIndex();
+    const auto idx = swapChain4->GetCurrentBackBufferIndex();
+    if (idx >= renderTargets.size() || (gameDevice12 && idx >= d3d11Targets.size())) {
+        Logger::Warn("Back buffer index %u is outside the cached targets; reinitializing the renderer.",
+                     static_cast<unsigned>(idx));
+        reinit();
+        return;
+    }
+
     if (gameDevice12) {
         d3d11On12Device->AcquireWrappedResources(&d3d11Targets[idx], 1);
     }
@@ -422,7 +457,16 @@ void Renderer::render() {
     RenderOverlayEvent ev { d2dCtx.Get() };
     Eventing::get().dispatch(ev);
 
-    ThrowIfFailed(d2dCtx->EndDraw());
+    const HRESULT drawResult = d2dCtx->EndDraw();
+    if (FAILED(drawResult)) {
+        Logger::Warn("D2D EndDraw failed (hr=0x{:08X}); reinitializing the renderer.",
+                     static_cast<unsigned>(drawResult));
+        if (gameDevice12) {
+            d3d11On12Device->ReleaseWrappedResources(&d3d11Targets[idx], 1);
+        }
+        reinit();
+        return;
+    }
 
     if (gameDevice12) {
         d3d11On12Device->ReleaseWrappedResources(&d3d11Targets[idx], 1);

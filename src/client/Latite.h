@@ -178,6 +178,10 @@ public:
     // jump input so the player stands still.
     [[nodiscard]] bool shouldMenuStopMovement() { return std::get<BoolValue>(menuStopsMovement); }
 
+    // Modules -> NOT WORKING is hidden until this is enabled; it is a
+    // development-only view of modules that do not work.
+    [[nodiscard]] bool isNotWorkingTabEnabled() { return std::get<BoolValue>(notWorkingTab); }
+
     static bool isMainThread() { return std::this_thread::get_id() == gameThreadId; }
 
 private:
@@ -223,6 +227,7 @@ private:
     ValueType fuzzySearch = BoolValue(false);
     ValueType sidebarOpen = BoolValue(true);
     ValueType menuStopsMovement = BoolValue(true);
+    ValueType notWorkingTab = BoolValue(false);
     ValueType restoreDefaultsValue = ActionValue {};
     ValueType lastNode = TextValue(L"");
     ValueType lastScroll = FloatValue(0.f);

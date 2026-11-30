@@ -78,6 +78,37 @@ bool PluginManager::isPluginInstalled(std::string const& id) {
     return false;
 }
 
+void PluginManager::queueUninstall(std::string id) {
+    std::lock_guard<std::mutex> lock(uninstallMutex);
+    pendingUninstalls.push_back(std::move(id));
+}
+
+std::expected<void, std::string> PluginManager::uninstallScript(std::string const& id) {
+    if (id.empty() || id.find_first_of("\/:") != std::string::npos || id.find("..") != std::string::npos) {
+        return std::unexpected("Invalid plugin id");
+    }
+
+    if (auto plugin = getPluginById(id)) {
+        popScript(plugin);
+    }
+
+    std::error_code ec;
+    const std::filesystem::path dir = getPluginsDir() / id;
+    if (!std::filesystem::exists(dir, ec)) {
+        return std::unexpected("Plugin " + id + " is not installed");
+    }
+    if (!std::filesystem::is_directory(dir, ec)) {
+        return std::unexpected("Plugin " + id + " is not a folder");
+    }
+
+    std::filesystem::remove_all(dir, ec);
+    if (ec) {
+        return std::unexpected("Could not remove " + dir.string() + ": " + ec.message());
+    }
+
+    return {};
+}
+
 std::shared_ptr<class JsPlugin> PluginManager::getPluginById(std::string const& id) {
     auto it = items.find(id);
 
@@ -163,6 +194,22 @@ bool PluginManager::loadPrerunScripts() {
 }
 
 void PluginManager::runScriptingOperations() {
+    // Uninstalls are queued by the Plugins tab because its clicks run on the
+    // render thread; tearing down Chakra contexts there crashes the game.
+    std::vector<std::string> uninstalls;
+    {
+        std::lock_guard<std::mutex> lock(uninstallMutex);
+        uninstalls.swap(pendingUninstalls);
+    }
+    for (const auto& id : uninstalls) {
+        auto result = uninstallScript(id);
+        if (!result.has_value()) {
+            Latite::getClientMessageQueue().push(util::StrToWStr(result.error()));
+        } else {
+            Latite::getClientMessageQueue().push("&aUninstalled plugin " + id + ".");
+        }
+    }
+
     if (!scriptingSupported()) return;
 
     for (auto& plug : this->items | std::views::values) {
@@ -333,6 +380,37 @@ std::vector<PluginManager::PluginInfo> PluginManager::fetchPluginsFromMarket() {
 
 std::vector<PluginManager::PluginInfo> PluginManager::fetchPlugins() {
     std::vector<PluginInfo> list = {};
+    std::error_code ec;
+    const auto dir = getPluginsDir();
+    if (!std::filesystem::is_directory(dir, ec)) return list;
+
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (!entry.is_directory(ec)) continue;
+
+        PluginInfo info;
+        info.id = entry.path().filename().string();
+        info.name = util::StrToWStr(info.id);
+
+        // plugin.json is optional for listing purposes; the folder name is
+        // enough to uninstall, the manifest only makes the card readable.
+        std::ifstream ifs(entry.path() / "plugin.json");
+        if (ifs) {
+            try {
+                nlohmann::json json = nlohmann::json::parse(ifs);
+                if (json.contains("name") && json["name"].is_string())
+                    info.name = util::StrToWStr(json["name"].get<std::string>());
+                if (json.contains("author") && json["author"].is_string())
+                    info.author = util::StrToWStr(json["author"].get<std::string>());
+                if (json.contains("version") && json["version"].is_string())
+                    info.version = util::StrToWStr(json["version"].get<std::string>());
+                if (json.contains("description") && json["description"].is_string())
+                    info.desc = util::StrToWStr(json["description"].get<std::string>());
+            } catch (nlohmann::json::exception const&) {
+                // Keep the folder-name fallback.
+            }
+        }
+        list.push_back(std::move(info));
+    }
     return list;
 }
 

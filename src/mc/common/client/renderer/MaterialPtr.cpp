@@ -22,6 +22,17 @@ SDK::MaterialPtr* SDK::MaterialPtr::getSelectionOverlayMaterial() {
     return material.get();
 }
 
+SDK::MaterialPtr* SDK::MaterialPtr::getColoredDepthMaterial() {
+    static auto doubleSided =
+        SDK::MaterialPtr::createMaterial(HashedString("name_tag_depth_tested_with_backface"));
+    if (doubleSided && doubleSided->self) return doubleSided.get();
+
+    // Fall back to the one-sided variant if this game build lacks the
+    // double-sided material; quads are emitted with both windings where needed.
+    static auto depthTested = SDK::MaterialPtr::createMaterial(HashedString("name_tag_depth_tested"));
+    return depthTested.get();
+}
+
 std::shared_ptr<SDK::MaterialPtr> SDK::MaterialPtr::createMaterial(const SDK::HashedString& name) {
     static class RenderMaterialGroup* materialGroup =
         Signatures::RenderMaterialGroup__common.as_ptr<class RenderMaterialGroup>();

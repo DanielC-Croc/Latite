@@ -25,10 +25,32 @@ void HUDModule::afterLoadConfig() {
 void HUDModule::loadStoredPosition() {
     auto ss = SDK::ClientInstance::get()->getGuiData()->screenSize;
     auto& sp = std::get<Vec2Value>(this->storedPos);
+    // 0.5/0.5 is the new default; 0/0 is the old top-left default that most
+    // existing configs still hold, so both are treated as "never placed".
+    centerPending = (sp.x == 0.5f && sp.y == 0.5f) || (sp.x == 0.f && sp.y == 0.f);
     setPos({ sp.x * ss.x, sp.y * ss.y });
 }
 
+void HUDModule::applyPendingCenter() {
+    if (!centerPending) return;
+
+    const float width = rect.getWidth();
+    const float height = rect.getHeight();
+    // Content-less modules collapse to nothing on their first frames; wait for
+    // a real size before centring so they do not end up off screen.
+    if (width <= 0.f || height <= 0.f) return;
+
+    centerPending = false;
+
+    const Vec2 screen = SDK::ClientInstance::get()->getGuiData()->screenSize;
+    rect.left = std::clamp(rect.left - width * 0.5f, 0.f, (std::max)(0.f, screen.x - width));
+    rect.top = std::clamp(rect.top - height * 0.5f, 0.f, (std::max)(0.f, screen.y - height));
+    rect.right = rect.left + width;
+    rect.bottom = rect.top + height;
+}
+
 void HUDModule::storePos(Vec2 const& ss) {
+    if (ss.x <= 0.f || ss.y <= 0.f) return;
     auto& vec = std::get<Vec2Value>(storedPos);
     vec.x = rect.left / ss.x;
     vec.y = rect.top / ss.y;

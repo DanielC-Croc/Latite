@@ -16,5 +16,14 @@ class PacketHooks : public HookGroup {
 public:
     PacketHooks();
 
+    // Feeds a fabricated inventory ContainerOpen through the client's own
+    // packet handler, so the inventory screen opens without a server reply.
+    static bool openInventoryLocally();
+
+    // Sends through the original PacketSender slot without dispatching
+    // SendPacketEvent. Used for packets a module creates itself, so other
+    // modules do not react to them as if the player sent them.
+    static bool sendPacketSilently(SDK::PacketSender* sender, SDK::Packet* packet);
+
     void initPacketSender(SDK::PacketSender* sender);
 };

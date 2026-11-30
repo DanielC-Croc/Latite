@@ -18,13 +18,17 @@ FPSCounter::FPSCounter()
 
     addSetting("textColor", L"Text colour", L"Colour of the counter.", textColor);
     addSetting("bold", L"Bold text", L"Draw the counter in a heavier weight.", bold);
+    addSetting("textOutput", L"Text Output",
+               L"How the counter is written. Variables: {fps}, {ms} (average frame time)", textOutput);
 
-    addSetting("advanced", L"Advanced config", L"Reveal the update speed slider.", advanced);
+    addSetting("advanced", L"Advanced config", L"Reveal the update speed and frame time settings.", advanced);
     Setting::Condition advancedCondition("advanced");
     addSliderSetting("updateSpeed", L"Update speed", L"How often the counter refreshes, in seconds.", updateSpeed,
                      FloatValue(0.1f), FloatValue(5.f), FloatValue(0.1f), advancedCondition);
-    addSetting("textOutput", L"Text Output", L"How the counter is written. Variables: {fps}", textOutput,
-               advancedCondition);
+    addSetting("showFrameTime", L"Show frame time",
+               L"Append the last frame time in milliseconds. The {ms} variable is also available in Text "
+               L"Output.",
+               showFrameTime, advancedCondition);
 
     addSyncThemeSetting();
 }
@@ -32,11 +36,15 @@ FPSCounter::FPSCounter()
 void FPSCounter::onEnable() {
     sampling = false;
     frames = 0;
+    frameTimeAccum = 0.f;
+    frameTimeSamples = 0;
 }
 
 void FPSCounter::onDisable() {
     sampling = false;
     frames = 0;
+    frameTimeAccum = 0.f;
+    frameTimeSamples = 0;
 }
 
 void FPSCounter::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
@@ -49,20 +57,32 @@ void FPSCounter::render(DrawUtil& ctx, bool isDefault, bool inEditor) {
         // Start from the client-wide value so the counter never shows 0 for a
         // whole interval right after being enabled.
         displayedFps = Latite::get().getTimings().getFPS();
+        displayedFrameTime = Latite::get().getTimings().getFrameTime();
+        frameTimeAccum = 0.f;
+        frameTimeSamples = 0;
     }
 
     ++frames;
+    frameTimeAccum += Latite::get().getTimings().getFrameTime();
+    ++frameTimeSamples;
 
     const float interval = std::max(0.05f, static_cast<float>(std::get<FloatValue>(updateSpeed)));
     const float elapsed = std::chrono::duration<float>(now - sampleStart).count();
     if (elapsed >= interval) {
         displayedFps = static_cast<int>(std::lround(static_cast<float>(frames) / elapsed));
+        if (frameTimeSamples > 0) displayedFrameTime = frameTimeAccum / static_cast<float>(frameTimeSamples);
         frames = 0;
+        frameTimeAccum = 0.f;
+        frameTimeSamples = 0;
         sampleStart = now;
     }
 
-    const std::wstring text = hudtext::format(std::get<TextValue>(textOutput).str,
-                                              { { L"fps", std::to_wstring(displayedFps) } });
+    std::wstring text = hudtext::format(std::get<TextValue>(textOutput).str,
+                                        { { L"fps", std::to_wstring(displayedFps) },
+                                          { L"ms", std::format(L"{:.1f}", displayedFrameTime) } });
+    if (std::get<BoolValue>(showFrameTime)) {
+        text += L" (" + std::format(L"{:.1f}", displayedFrameTime) + L" ms)";
+    }
     if (text.empty()) {
         rect.right = rect.left;
         rect.bottom = rect.top;

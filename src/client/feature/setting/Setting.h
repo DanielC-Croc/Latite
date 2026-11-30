@@ -461,6 +461,8 @@ public:
     bool visible = true;
     // HUD look-and-feel settings; grouped under a collapsible Visuals section.
     bool visual = false;
+    // Rarely touched settings; grouped under a collapsible Advanced section.
+    bool advanced = false;
 
     struct {
         bool init = false;

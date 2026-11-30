@@ -20,8 +20,14 @@ private:
     ValueType advanced = BoolValue(false);
     ValueType updateSpeed = FloatValue(1.f);
     ValueType textOutput = TextValue(L"FPS {fps}");
+    ValueType showFrameTime = BoolValue(false);
 
     int displayedFps = 0;
+    // Frame time is averaged over the same interval as the FPS, otherwise it
+    // flickers every frame and is unreadable at high refresh rates.
+    float displayedFrameTime = 0.f;
+    float frameTimeAccum = 0.f;
+    int frameTimeSamples = 0;
     int frames = 0;
     bool sampling = false;
     std::chrono::steady_clock::time_point sampleStart {};

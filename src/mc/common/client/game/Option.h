@@ -2,6 +2,7 @@
 namespace SDK {
     enum class OptionID {
         Vsync = 52,
+        ScreenAnimations = 488,
     };
 
     class Option {

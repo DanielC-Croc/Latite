@@ -17,6 +17,10 @@ namespace SDK {
         virtual void removeRemovedListener(class ContainerRemovedListener*) = 0;
         virtual ItemStack* getItem(int) = 0;
 
+        // Public door onto the (private) setItem virtual for modules that move
+        // items. Same slot the game's own container code writes through.
+        void setItemAt(int slot, ItemStack const& stack) { setItem(slot, stack); }
+
         // the other stuff aren't updated to 1.21 lol
 
     private:

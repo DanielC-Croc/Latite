@@ -2,6 +2,7 @@
 #include "JsWebSocket.h"
 
 #include "client/Latite.h"
+#include "client/misc/InFlight.h"
 #include "util/HttpClient.h"
 
 void WebSocketState::close() {
@@ -134,6 +135,7 @@ JsValueRef JsWebSocketClass::jsConstructor(JsValueRef callee, bool isConstructor
     JS::JsGetCurrentContext(&context);
 
     std::thread([state, weakHolder, socket, context] {
+        inflight::BackgroundTask task;
         std::array<std::uint8_t, 8192> buffer;
         std::vector<std::uint8_t> message;
         while (state->socket.load() == socket) {

@@ -2,6 +2,7 @@
 #include "ScriptingObject.h"
 #include "client/manager/Manager.h"
 #include "client/event/Listener.h"
+#include <mutex>
 #include <queue>
 #include <variant>
 
@@ -19,6 +20,11 @@ public:
     std::shared_ptr<class JsPlugin> getPluginById(std::string const& id);
 
     [[nodiscard]] static bool isPluginInstalled(std::string const& id);
+    // Unloads the plugin if it is running and deletes its folder.
+    std::expected<void, std::string> uninstallScript(std::string const& id);
+    // Queues an uninstall for the game thread. Safe to call from the UI/render
+    // thread; the scripting teardown is not.
+    void queueUninstall(std::string id);
 
     void forEach(std::function<void(std::shared_ptr<JsPlugin>)> callback) {
         for (auto& plugin : items | std::views::values) {
@@ -89,4 +95,6 @@ public:
 
 private:
     std::map<std::string, std::shared_ptr<JsPlugin>> items;
+    std::mutex uninstallMutex;
+    std::vector<std::string> pendingUninstalls;
 };

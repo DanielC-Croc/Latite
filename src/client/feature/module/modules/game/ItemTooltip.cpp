@@ -73,10 +73,9 @@ using GetSelectedSlotInfoFn = SelectedSlotInfo(__fastcall*)(void*);
 
 ItemTooltip::ItemTooltip()
     : Module("itemtooltip", L"Item Tooltip", L"Shows durability and NBT tags in item tooltips.",
-             Module::GAME) {
+             Module::DEVELOPMENT) {
     instance = this;
-    // Vaulted modules are not listed in the ClickGUI at all.
-    visible = false;
+    markNotWorking();
     // Read the hovered stack during the game's UI pass...
     Eventing::get().listen<RenderLayerEvent, &ItemTooltip::onRenderLayer>(this, 4, true);
     // ...and draw with Latite's own D2D overlay, like the rest of the client.
@@ -97,7 +96,6 @@ void ItemTooltip::onDisable() {
 }
 
 void ItemTooltip::rememberHoverName(SDK::ItemStackBase* stack, std::string const& name) {
-    if (vaulted) return;
     if (!hasItem(stack) || name.empty()) return;
 
     std::erase_if(hoveredNames, [stack](HoveredName const& entry) { return entry.stack == stack; });
@@ -106,7 +104,6 @@ void ItemTooltip::rememberHoverName(SDK::ItemStackBase* stack, std::string const
 }
 
 void ItemTooltip::recordRenderedItem(SDK::ItemStackBase* stack, float x, float y, float scale) {
-    if (vaulted) return;
     if (!hasItem(stack)) return;
 
     for (auto& item : renderedItems) {
@@ -123,44 +120,13 @@ void ItemTooltip::recordRenderedItem(SDK::ItemStackBase* stack, float x, float y
 }
 
 SDK::ItemStackBase* ItemTooltip::selectedSlotStack(SDK::ScreenView* view) {
-    if (!view || !view->visualTree || !isContainerScreen(view->visualTree->rootControl)) return nullptr;
-    if (!view->screenController) return nullptr;
-
-    void* controller = view->screenController;
-    if (!controller || IsBadReadPtr(controller, sizeof(void*))) return nullptr;
-
-    auto* vtable = *reinterpret_cast<void***>(controller);
-    if (!vtable || IsBadReadPtr(vtable, 60 * sizeof(void*))) return nullptr;
-
-    auto getSelected = reinterpret_cast<GetSelectedSlotInfoFn>(vtable[59]);
-    if (!getSelected || IsBadCodePtr(reinterpret_cast<FARPROC>(getSelected))) return nullptr;
-
-    // Latite's ContainerScreenController::_getSelectedSlotInfo is declared with
-    // a void* return; call the same virtual through a typed wrapper so the
-    // returned slot record can be read.
-    const SelectedSlotInfo info = getSelected(controller);
-    if (!info.slot || IsBadReadPtr(info.slot, sizeof(NativeSlotData))) return nullptr;
-
-    const std::string& collection = info.slot->collection;
-    if (collection.size() > 64) return nullptr;
-    if (collection.size() > 15 && IsBadReadPtr(collection.data(), collection.size())) return nullptr;
-
-    SDK::Player* player = SDK::ClientInstance::get()->getLocalPlayer();
-    if (!player || !player->supplies || !player->supplies->inventory) return nullptr;
-
-    auto icon = [&](int index) -> SDK::ItemStackBase* {
-        if (index < 0 || index >= 36) return nullptr;
-        SDK::ItemStackBase* stack = player->supplies->inventory->getItem(index);
-        return hasItem(stack) ? stack : nullptr;
-    };
-
-    const std::string name = lower(collection);
-    const int index = info.slot->index;
-    if (name == "hotbar") return icon(index);
-    if (name == "inventory") {
-        if (auto* stack = icon(9 + index)) return stack;
-        return icon(index);
-    }
+    // The old implementation called _getSelectedSlotInfo through a guessed
+    // vtable index (59). With the controller pointer now valid, that call runs
+    // for real, and a wrong signature (SlotData returned via a hidden pointer)
+    // corrupts memory and crashes as soon as a container opens. Until the
+    // virtual is identified properly, resolve the stack from the rendered icon
+    // positions and the hover name instead of calling into the controller.
+    (void)view;
     return nullptr;
 }
 
@@ -231,8 +197,6 @@ std::vector<std::wstring> ItemTooltip::buildLines(SDK::ItemStackBase* stack) con
 }
 
 void ItemTooltip::onRenderLayer(Event& evGeneric) {
-    if (vaulted) return;
-
     // Consume this frame's icons so stale pointers cannot be reused.
     std::vector<RenderedItem> frameItems = std::move(renderedItems);
     renderedItems.clear();
@@ -267,7 +231,7 @@ void ItemTooltip::onRenderLayer(Event& evGeneric) {
 }
 
 void ItemTooltip::onRenderOverlay(Event& evGeneric) {
-    if (vaulted || !isEnabled()) return;
+    if (!isEnabled()) return;
 
     std::vector<std::wstring> lines = buildLines(hoveredStack);
     if (lines.empty()) return;

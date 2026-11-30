@@ -14,10 +14,6 @@ class ItemTooltip : public Module {
 public:
     inline static ItemTooltip* instance = nullptr;
 
-    // Vaulted: the class, settings and config stay registered so the work is
-    // not lost, but every entry point returns immediately. Nothing renders.
-    static constexpr bool vaulted = true;
-
     ItemTooltip();
     ~ItemTooltip() override;
 

@@ -7,13 +7,6 @@ class Hitboxes : public Module {
 public:
     Hitboxes();
 
-    // Vaulted: the hit indicator never lit reliably in game, so it is switched
-    // off and its settings are no longer registered (they stay in the saved
-    // config harmlessly). The implementation is kept for a later fix; see
-    // "Vaulted Modules and Settings.txt". Reviving it means removing this flag
-    // and re-adding the three settings in the constructor.
-    static constexpr bool hitIndicatorVaulted = true;
-
 private:
     void onRenderLevel(Event& ev);
 

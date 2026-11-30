@@ -1,6 +1,7 @@
 #pragma once
+#include "client/event/Event.h"
 
-class PacketReceiveEvent : public Event {
+class PacketReceiveEvent : public Cancellable {
 public:
     static const uint32_t hash = TOHASH(PacketReceiveEvent);
 
