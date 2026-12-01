@@ -128,6 +128,22 @@ GAME
                     timestamps, colour codes stripped by default.
                     The full path is announced in chat once per
                     session. Confirmed in game; moved to Game.
+  AntiSpam          Folds repeated chat lines into one, with a        NEEDS CHECK
+                    purple (2x) counter on the kept line.
+                    New 2026-12-01 (user idea). A repeat from the
+                    same author within 10 s is dropped; the first
+                    line's counter becomes (2x), (3x), ... in the
+                    section-sign "d" purple. Matching ignores colour
+                    codes, case and extra spaces. Reads the author
+                    and edits the kept line through ChatMessageEvent's
+                    GuiMessage, and the counter is written to
+                    GuiMessage::message, the field the chat renders.
+                    Bedrock's HUD copies that string into its own
+                    chat_item control when the line is added, so the
+                    counter appears when the chat screen rebuilds its
+                    list from GuiData::messages; the HUD keeps the
+                    first line and drops the repeats. Not checked in
+                    game.
   TntTimer          Fuse countdown above primed TNT.                WORKING
                     New 2026-11-29. Remaining time is Fuse ticks
                     (default 80) minus the entity's ticksExisted.
@@ -309,25 +325,6 @@ CHEAT
                     no log spam, and the temporary PacketDump hook
                     (which wrote %TEMP%\latite_itemstack_dump.txt
                     and printed [PacketDump] chat lines) is deleted.
-
-  PlayerNotifier    Title alert when an operator is nearby.           NEEDS CHECK
-                    New 2026-11-29, redesigned 2026-12-01 (user
-                    request): instead of announcing joins and leaves
-                    it draws a /title-styled line, "An operator is
-                    nearby: <name>", in the upper fifth of the
-                    screen while a player with permission level > 0
-                    is within Range (8-128 blocks, default 32). The
-                    nearest operators are listed, up to three and
-                    then "+N"; the title fades in over 0.25 s, stays
-                    while they are in range and fades out over the
-                    last 0.5 s of Alert time (1-10 s, default 3)
-                    after they leave. Same dimension only, never the
-                    local player, and hidden while a menu holds the
-                    cursor. Join/leave chat lines, the Log to file
-                    setting and Latite/PlayerLogs writes are gone.
-                    Operator detection uses Actor::getCommand
-                    PermissionLevel() > 0 and still needs a check
-                    next to a real operator. Not checked in game.
 
 
 MODULE SYSTEMS
@@ -518,11 +515,12 @@ GAME
                        is written to the actor so the plate fits it.
                        Pass 140 fixed {hp}/{maxhp} through the same
                        attribute-map stride correction.
-  Player notifier      Title alert when an operator is nearby.       NEEDS CHECK
+  Player notifier      Title alert when an operator is nearby.   ★ **NOT WORKING**
                        Built 2026-11-29 as PlayerNotifier; redesigned
                        2026-12-01 from join/leave chat into an
-                       "An operator is nearby: <name>" title. No
-                       chosen-player list.
+                       "An operator is nearby: <name>" title, then
+                       parked the same day because the permission-level
+                       check was never confirmed. No chosen-player list.
   Zeqa utilities       Zeqa-specific helpers.                        IDEA
 
 VISUAL
@@ -553,6 +551,8 @@ MISC
                        Built 2026-11-29 as MessageLogger.
                        2026-11-30: only logs while enabled; no longer
                        announces its log path in chat every session.
+  Anti spam            Fold repeated chat messages into one line.    NEEDS CHECK
+                       Built 2026-12-01 as AntiSpam; see Game.
   Pack changer         Change resource packs while in game.           IDEA
 
 LATITE PORT QUEUE (APPROVED)
@@ -800,6 +800,15 @@ Config -> Client; that setting's description states plainly that nothing in
 the tab works and it is strictly for development. A module moves there
 automatically when its constructor calls markNotWorking(), which also adds
 the yellow * NOT WORKING badge. Arrow Cycler, Item Tooltip, Shulker Preview,
-Offhand Key and Fast Inventory are there now and should be scrapped or
-fully redone.
+Offhand Key, Fast Inventory, Low Fire and Player Notifier are there now and
+should be scrapped or fully redone.
+  PlayerNotifier    Title alert when an operator is nearby.     ★ **NOT WORKING**
+                    New 2026-11-29, redesigned 2026-12-01 (user
+                    request) into an "An operator is nearby: <name>"
+                    title, then parked the same day: the permission
+                    level check was never confirmed next to a real
+                    operator. Code and settings are kept for a rework.
+                    Full behaviour notes are in the module's own
+                    Pass 153 entry; join/leave chat lines, the Log to
+                    file setting and Latite/PlayerLogs writes are gone.
 Nothing is vaulted; the old vault index was deleted.

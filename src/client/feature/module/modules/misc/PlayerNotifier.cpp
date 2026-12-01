@@ -59,6 +59,12 @@ PlayerNotifier::PlayerNotifier()
     listen<TickEvent>(static_cast<EventListenerFunc>(&PlayerNotifier::onTick));
     listen<RenderOverlayEvent>(static_cast<EventListenerFunc>(&PlayerNotifier::onRender));
     listen<LeaveGameEvent>(static_cast<EventListenerFunc>(&PlayerNotifier::onLeaveGame));
+
+    // Parked 2026-12-01: the alert depends on Actor::getCommandPermissionLevel()
+    // for remote players, which never got a passing in-game check next to a real
+    // operator. Keep the code for a rework, but file it with the other broken
+    // modules instead of leaving it in Testing.
+    markNotWorking();
 }
 
 void PlayerNotifier::onEnable() {

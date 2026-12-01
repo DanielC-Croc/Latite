@@ -432,7 +432,7 @@ SDK::GuiMessage& GenericHooks::hkAddMessage(void* obj, SDK::GuiMessage& msg) {
     // MessageContext
     std::string& str = msg.message;
 
-    ChatMessageEvent ev { str };
+    ChatMessageEvent ev { str, &msg };
     if (Eventing::get().dispatch(ev)) {
         return *(SDK::ClientInstance::get()->getGuiData()->messages.end() - 1);
     }

@@ -3221,3 +3221,54 @@ Player Notifier
 
 Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 5259776
 bytes at 15:44 (Dec 1). Not verified in game.
+
+=== Pass 154 - Player Notifier parked, Anti Spam chat counter (2026-12-01) ===
+User: stop trying Player Notifier and move it into the NOT WORKING tab, and add
+an Anti Spam module that folds repeated chat messages into the original with a
+purple "(2x)" marker instead of adding another line.
+
+Player Notifier
+  - markNotWorking() at the end of the constructor files it under
+    Modules -> NOT WORKING (hidden until "NOT WORKING tab" is enabled in
+    Config -> Client) and paints the yellow "* NOT WORKING" badge.
+  - Nothing else changed: the title code and its settings stay as they were,
+    so a rework can pick up from the same place.
+
+Anti Spam
+  - New src/client/feature/module/modules/misc/AntiSpam.h/.cpp, registered in
+    ModuleManager after MessageLogger so the chat log still records every
+    repeat before the insert is cancelled.
+  - Every line entering GuiData::messages is folded (case-insensitive, colour
+    codes stripped, leading/trailing spaces and space runs normalised) and
+    compared with the previous run from the same author within 10 seconds.
+  - On a match the new line is not added. The first line of the run gets a
+    " (2x)" suffix, replaced by "(3x)" and so on; the suffix carries the UTF-8
+    section-sign "d" colour code, so only the counter is light purple.
+  - GuiMessage::message (the string at offset 8 that GuiMessage::getString
+    returns) is the line the chat renders. The counter is written there and,
+    when it is not empty, into fullString as well, in case the chat screen
+    composes its line from that field. filteredMessage is left alone: it is a
+    guessed optional in the reclass and nothing here needs it.
+  - Bedrock's HUD copies that string into its own chat_item control when a
+    line is added: HudScreenController::_handleChatMessages pushes every
+    message whose hasBeenSeen flag is clear, then marks it seen. The client has
+    no handle on the existing control, so an already-drawn HUD line cannot
+    gain the counter. Re-pushing it would stack a second control, which is the
+    duplication the module removes, so that is not done either.
+  - What the player gets on the HUD is therefore the first line of the run
+    with the repeats suppressed, and the chat screen (which rebuilds its list
+    from GuiData::messages when it opens) shows that single line with the
+    counter. The purple marker is on the kept history line, not on the copy
+    already drawn by the HUD.
+  - The kept line is found by scanning the history backwards for the same
+    author and folded text, with any existing marker stripped. If it is gone
+    (trimmed out or /clearchat), the message is accepted as a new line instead
+    of being dropped.
+  - ChatMessageEvent now carries the SDK::GuiMessage being added, so the
+    module can read the author and edit the display strings. The pointer
+    defaults to null, so existing listeners are unaffected.
+  - The state is mutex-guarded (the UI thread can toggle the module while the
+    game thread adds messages) and resets on enable, disable and leave game.
+
+Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 5266432
+bytes at 17:10 (Dec 1). Not verified in game.

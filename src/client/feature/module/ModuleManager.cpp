@@ -21,6 +21,7 @@
 #include "modules/hud/EntityCounter.h"
 #include "modules/game/ItemCounter.h"
 #include "modules/game/TntTimer.h"
+#include "modules/misc/AntiSpam.h"
 #include "modules/misc/MessageLogger.h"
 #include "modules/misc/PlayerNotifier.h"
 #include "modules/game/ItemTracker.h"
@@ -83,6 +84,9 @@ ModuleManager::ModuleManager() {
     this->items.push_back(std::make_shared<DurabilityWarning>());
     this->items.push_back(std::make_shared<PlayerNotifier>());
     this->items.push_back(std::make_shared<MessageLogger>());
+    // After MessageLogger on purpose: a repeat is still written to the chat
+    // log before Anti Spam cancels the insert.
+    this->items.push_back(std::make_shared<AntiSpam>());
     this->items.push_back(std::make_shared<DirectionHUD>());
     this->items.push_back(std::make_shared<DeathLogger>());
     this->items.push_back(std::make_shared<Zoom>());
