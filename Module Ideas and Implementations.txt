@@ -529,6 +529,10 @@ VISUAL
   Animations           Animate the hotbar and the XP bar.              IDEA
   Client optimizer     Optimise crystal/entity rendering (the user     IDEA
                        wants the name "client optimizer").
+                       A 2026-12-01 wishlist entry also asks for a
+                       general Optimizer; if that is what was meant,
+                       broaden this entry instead of adding a second
+                       module.
   Dynamic lighting     Light around the player/entities in the dark.   IDEA
   Elytra roll          Realistic camera roll while gliding.            IDEA
   FOV changer          FOV beyond the vanilla 30-110 limits.           IDEA
@@ -554,6 +558,219 @@ MISC
   Anti spam            Fold repeated chat messages into one line.    NEEDS CHECK
                        Built 2026-12-01 as AntiSpam; see Game.
   Pack changer         Change resource packs while in game.           IDEA
+
+FUTURE MODULE WISHLIST (APPROVED 2026-12-01)
+--------------------------------------------
+Read out by the user on 2026-12-01 and approved for the register in one go.
+Nothing here is scoped or built; the inline notes and the notes at the end
+are proposals, not decisions, and the one line per entry is the plain
+reading of the name. The user will clarify the entries marked "to confirm"
+when each is picked up, so do not guess at behaviour in code before then.
+The groups are intent, not ClickGUI tabs: the unfair entries will land in
+Modules -> Cheat, as ESP did. The Latite port queue below still comes first.
+142 names.
+
+COMBAT (24)
+  Aim Assist           Eases the crosshair onto the nearest target while aiming.           IDEA
+  Anchor Aura          Charges and detonates respawn anchors on the target.                IDEA
+  Auto Clicker         Clicks at a set CPS while the attack button is held.                IDEA
+  Auto Crit            Jumps before a hit so the hit crits.                                IDEA
+  Auto Heal            Uses the chosen healing item when health drops.                     IDEA
+  Auto Mace            Runs the mace combo: jump, fall, smash.                             IDEA
+  Auto Shield          Raises the shield when a hit or arrow is incoming.                  IDEA
+  Auto Totem           Keeps a totem in the offhand, refilling it from the inventory.      IDEA
+  Back Track           Hits register at the target's earlier position; exact mechanism
+                       to confirm.                                                         IDEA
+  Crouch Reset         Taps crouch on hit to reset knockback.                              IDEA
+  Crystal Aura         Places and detonates end crystals on the target.                    IDEA
+  Fake Lag             Delays outgoing packets so the server sees a stuttering player.     IDEA
+  Fight Bot            Fights a chosen target without player input.                        IDEA
+  Ghost Hand           Reaches blocks and entities through walls.                          IDEA
+  Hit Web              Meaning to confirm; likely a cobweb placed on the hit target.       IDEA
+  Hitbox Expand        The user's hitboxes idea: a larger box for the client's attack
+                       ray trace. This is not the built-in Hitboxes drawing module; the
+                       two names have to stay apart.                                       IDEA
+  Jump Reset           Jumps on hit to cut knockback.                                      IDEA
+  Kill Aura            Attacks every valid target in range.                                IDEA
+  Mace Helper          Timing and aim help for mace smashes and wind bursts.               IDEA
+  Reach                Longer entity attack range. Block Reach is the block side; Ghost
+                       Hand is the through-wall case.                                      IDEA
+  Surround             Places blocks around the player to shut attackers out.              IDEA
+  Trigger Bot          Attacks when the crosshair is over a target.                        IDEA
+  Velocity             Reduces or cancels knockback.                                       IDEA
+  W-Tap                Taps forward after a hit to reset sprint knockback.                 IDEA
+
+HUD, CHAT AND OVERLAYS (15)
+  Alerts               On-screen alert, with optional sound, for events such as a
+                       player entering range. Meaning to confirm.                          IDEA
+  Arraylist            List of the modules that are on, in a screen corner.                IDEA
+  Crosshair            MERGED into the approved Custom crosshair idea: shape, colour,
+                       size and hiding the vanilla one.                                  MERGED
+  Custom Chat          Restyles chat: font, colours, background and animations.            IDEA
+  Keybind List         Shows the keys of the modules that are on.                          IDEA
+  Map                  MERGED into Minimap: top-down map of the chunks around you.       MERGED
+  Nearby               List of nearby players and entities with distance.                  IDEA
+  Path Finder HUD      Draws the route the Path Finder is following.                       IDEA
+  Scoreboard Editor    MERGED into Better scoreboard: restyle, reorder or hide the
+                       sidebar.                                                          MERGED
+  Spotify              Now-playing Spotify widget; needs an auth flow and a Web API
+                       client.                                                             IDEA
+  Tab List             MERGED into L-25 Player List.                                     MERGED
+  Target HUD           Panel with the current target's name, health and armour.            IDEA
+  Warning HUD          On-screen warnings such as low health or low durability.            IDEA
+  World Info           Dimension, biome, time, difficulty and other world details.         IDEA
+  World Map            Full-screen map of explored chunks; separate from the Minimap.      IDEA
+
+PLAYER, INVENTORY AND CHAT (18)
+  Anti AFK             Small periodic movement so the server does not kick for idling.     IDEA
+  Auto Armor           Equips the best armour from the inventory.                          IDEA
+  Auto Eat             Eats when hunger drops.                                             IDEA
+  Auto Fish            Casts and reels the fishing rod automatically.                      IDEA
+  Auto Tool            Switches to the best tool for the block being mined.                IDEA
+  Chat Logger          MERGED into MessageLogger, which already writes chat to a file.   MERGED
+  Chat Translator      Translates incoming or outgoing chat; needs a translation API.      IDEA
+  Chest Aura           Opens and loots nearby containers automatically; shares
+                       container code with Chest Stealer.                                  IDEA
+  Chest Stealer        Empties an open container into the inventory.                       IDEA
+  Death Position       Marks the last death spot. DeathLogger already writes the
+                       coordinates; this adds the marker/waypoint.                         IDEA
+  Inventory Manager    Rules for sorting, keeping and dropping items.                      IDEA
+  Inventory Move       Move items while walking with a container open. Not the parked
+                       Fast Inventory.                                                     IDEA
+  Item Repair          Repairs worn gear with XP/mending where the server allows it.       IDEA
+  Kill Message         Sends a configured message when you get a kill.                     IDEA
+  NBT Editor           View and edit the NBT of the held item or an open container.        IDEA
+  Shulker Nesting      Puts shulker boxes inside shulker boxes.                            IDEA
+  Skin Stealer         MERGED into L-27.                                                 MERGED
+  Trade Unlocker       Removes client-side trade restrictions. Meaning to confirm.         IDEA
+
+WORLD, BUILDING AND EXPLORATION (25)
+  Air Place            Places a block with nothing under it.                               IDEA
+  Auto Torch           Places torches to keep the light level safe.                        IDEA
+  Baritone             Automated mining, building and pathfinding bot. The largest item
+                       here; Path Finder and its HUD are the small siblings.               IDEA
+  Base Finder          Scans for player bases.                                             IDEA
+  Biome Finder         Finds biomes by name or id. The user wrote biome finer; read as
+                       finder.                                                             IDEA
+  Block Reach          Longer block interaction range. Reach covers entities and Ghost
+                       Hand goes through walls.                                            IDEA
+  Breadcrumb Trail     Draws the route already walked.                                     IDEA
+  Breadcrumb Walker    Follows a recorded breadcrumb route back.                           IDEA
+  Build Guide          Overlay showing where each block of a build goes.                   IDEA
+  Cave Finder          Finds and marks caves.                                              IDEA
+  Instant Break        Breaks blocks without the normal delay.                             IDEA
+  Logout Spots         Markers where players were last seen before logging out.            IDEA
+  Loot Luck            Meaning to confirm.                                                 IDEA
+  Murder Tool          Meaning to confirm (Murder Mystery helper).                         IDEA
+  Nuker                Breaks every block in range.                                        IDEA
+  Path Finder          Route to a target coordinate; Baritone's smaller sibling.           IDEA
+  Scaffold             Places blocks under the player while walking.                       IDEA
+  Schematic Printer    Builds a saved schematic block by block.                            IDEA
+  Selection            Region selection (pos1/pos2) that the schematic modules use.        IDEA
+  Slime Chunks         Marks slime chunks.                                                 IDEA
+  Spawn Light Overlay  Light-level overlay showing where mobs can spawn.                   IDEA
+  Structure Finder     Locates structures such as villages and strongholds.                IDEA
+  Tree Feller          Chops a whole tree from one block.                                  IDEA
+  Vein Miner           Mines a whole ore vein from one block.                              IDEA
+  Waypoints            MERGED into the HUD Waypoints idea.                               MERGED
+
+MOVEMENT (30)
+  Air Jump             Extra jumps in mid-air.                                             IDEA
+  Air Swim             Swim through the air.                                               IDEA
+  Anti Void            Catches the player before the void.                                 IDEA
+  Auto Parkour         Jumps gaps and ledges automatically.                                IDEA
+  Auto Sprint          Sprints whenever moving forward. Check against Toggle Sprint
+                       before building; it may already be it.                              IDEA
+  Auto Walk            Walks forward without holding the key.                              IDEA
+  Click TP             Teleports to the clicked block within a range.                      IDEA
+  Elytra Fly           Controlled flight on an elytra.                                     IDEA
+  Elytra Helper        Takeoff, turn and boost assist for the elytra.                      IDEA
+  Fall Guard           Prevents or reduces fall damage.                                    IDEA
+  Fast Ladder          Faster ladder and vine climbing.                                    IDEA
+  Fast Stop            Stops movement instantly.                                           IDEA
+  Fly                  Free flight.                                                        IDEA
+  Glide                Slow descent.                                                       IDEA
+  High Jump            Higher jumps.                                                       IDEA
+  Jesus                Walk on water.                                                      IDEA
+  Jetpack              Vertical thrust.                                                    IDEA
+  Long Jump            Longer jumps.                                                       IDEA
+  Mount Fly            Flight while riding a mob or boat.                                  IDEA
+  No Clip              Passes through blocks.                                              IDEA
+  No Fall              No fall damage.                                                     IDEA
+  No Slowdown          No slowdown from eating, blocking, cobwebs or soul sand.            IDEA
+  Pearl Clutch         Throws a pearl to catch a fall.                                     IDEA
+  Phase                Passes through specific blocks with a glitch.                       IDEA
+  Reverse Step         Snaps down to the ground below.                                     IDEA
+  Snow Walker          Walks on powder snow.                                               IDEA
+  Speed                Faster movement.                                                    IDEA
+  Spider               Climbs walls.                                                       IDEA
+  Step                 Steps up full blocks.                                               IDEA
+  Timer                Changes the client tick rate. Bedrock movement is
+                       server-authoritative, so check it can do anything before
+                       building.                                                           IDEA
+
+VISUAL (20)
+  Camera Clip          Third-person camera passes through blocks.                          IDEA
+  Chest ESP            See containers through walls. ESP has no renderer of its own; it
+                       overrides Hitboxes, so extend that path rather than adding a
+                       second one.                                                         IDEA
+  Fog Color            Recolours the fog.                                                  IDEA
+  FOV Changer          MERGED into the Visual FOV changer idea.                          MERGED
+  Freecam              Detached camera. Must not fight Freelook's camera code.             IDEA
+  Glint                MERGED into Glint utils.                                          MERGED
+  Hit Effects          Custom hit particles and sounds.                                    IDEA
+  Hole ESP             Marks safe holes.                                                   IDEA
+  Hurt Color           MERGED into the QOL umbrella's Hurt color config.                 MERGED
+  Item Physics         MERGED into the Visual Item physics idea.                         MERGED
+  Jump Effect          Camera or particle effect on jump.                                  IDEA
+  Motion Blur          MERGED into L-20.                                                 MERGED
+  No Hurt Cam          No camera shake when damaged.                                       IDEA
+  No Render            Turns world rendering off.                                          IDEA
+  Place Highlight      Highlights the block about to be placed.                            IDEA
+  Tracers              Lines to players and entities.                                      IDEA
+  Trajectories         Projectile path preview.                                            IDEA
+  True Sight           Shows invisible entities.                                           IDEA
+  View Model           MERGED into the Visual View model idea.                           MERGED
+  X-Ray                See ores through blocks.                                            IDEA
+
+CLIENT (10)
+  Antibot              Filters bots out of combat and ESP targets.                         IDEA
+  Client Detector      Detects other cheat clients from their behaviour.                   IDEA
+  FPS Limiter          Caps the frame rate. Likely a Config slider rather than a
+                       module.                                                             IDEA
+  Friends              Not a toggle: a saved friend list other modules read.
+                       Middle-click a player to add; needs storage and a list in the
+                       GUI.                                                                IDEA
+  Macros               Records and replays input sequences.                                IDEA
+  Notifications        Toast framework the other modules use; Alerts would build on it.    IDEA
+  Optimizer            The existing Client optimizer idea covers crystal/entity
+                       rendering only. If this is meant to be general, broaden that
+                       entry instead of starting a second module.                          IDEA
+  Screenshot           Screenshot tool: captures and saves the frame.                      IDEA
+  Streamer Mode        Hides names, server address and IP on screen.                       IDEA
+  Toggle Sounds        CONFIG, not a module: a short sound when a module is toggled.
+                       Lives in Config -> Client.                                          IDEA
+
+NOTES FOR THIS LIST
+  - Item moves block a whole family: Auto Armor, Auto Totem, Chest Aura,
+    Chest Stealer, Inventory Manager, Item Repair, Shulker Nesting and Trade
+    Unlocker. Offhand Key and Arrow Cycler both failed to move stacks on
+    1.26.65, so the container-manager route has to be solved first.
+  - Reach, Block Reach and Hitbox Expand all extend what the client can hit;
+    give them one shared reach calculation or they will fight each other.
+    Ghost Hand is the through-wall case and shares the ray filter, not the
+    distance.
+  - Every on-screen readout here (Alerts, Arraylist, Keybind List, Nearby,
+    Target HUD, Warning HUD, World Info, Spotify, Path Finder HUD, Map and
+    World Map) is a HUD element with a saved position in the existing HUD
+    editor, not one-off renderers.
+  - Baritone, Path Finder, Path Finder HUD and Breadcrumb Walker are one
+    family; build the route finder once.
+  - Structure, Base, Cave and Biome Finder are one chunk scanner with
+    different predicates. Slime Chunks and Spawn Light Overlay are one
+    overlay renderer. Build each core once.
+  - Entries marked "to confirm" get their meaning from the user before any
+    code is written.
 
 LATITE PORT QUEUE (APPROVED)
 ---------------------------------------

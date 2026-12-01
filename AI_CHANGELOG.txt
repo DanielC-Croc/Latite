@@ -3272,3 +3272,45 @@ Anti Spam
 
 Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 5266432
 bytes at 17:10 (Dec 1). Not verified in game.
+
+=== Pass 155 - Future module wishlist register (2026-12-01) ===
+User: read out a bulk list of modules and asked for all of them to be added to
+the register that lists every future module, grouped sensibly, with config-style
+items such as toggle sounds called out as config.
+
+Module Ideas and Implementations.txt
+  - Added FUTURE MODULE WISHLIST (APPROVED 2026-12-01) before the Latite port
+    queue: 142 names in seven groups (Combat 24, HUD/chat 15, Player 18, World
+    25, Movement 30, Visual 20, Client 10). Every name the user read out appears
+    exactly once.
+  - Entries that already have a home are marked MERGED with a pointer instead of
+    being queued twice: Map -> Minimap, Crosshair -> Custom crosshair,
+    Scoreboard editor -> Better scoreboard, Tab list -> L-25 Player List, Chat
+    logger -> MessageLogger, Skin stealer -> L-27, Waypoints -> HUD Waypoints,
+    Hurt color -> QOL, FOV changer / Glint / Item physics / View model -> their
+    Visual entries, Motion blur -> L-20.
+  - Optimizer stays IDEA rather than MERGED: the existing Client optimizer only
+    covers crystal/entity rendering, so its entry says to broaden that one if
+    general optimization was meant.
+  - The user's hitboxes entry is filed as Hitbox Expand because the built-in
+    Hitboxes module already draws entity boxes; its note says the two names
+    must stay apart. Biome finer is read as Biome Finder and the entry says so.
+  - Toggle Sounds is filed as CONFIG (Config -> Client), not a module, and
+    Friends as a saved-list system other modules read, per the user's grouping
+    hint.
+  - Added cross-cutting notes: the item-move family blocked by Offhand Key and
+    Arrow Cycler, one shared reach calculation for the three distance variants
+    (Ghost Hand is the through-wall case), HUD positions for every on-screen
+    readout, one pathfinding core, one world scanner core and one overlay
+    renderer.
+  - Added a back-pointer under the existing Client optimizer entry, and fixed
+    the shared-reach and pathfinder notes after review (Ghost Hand is the
+    through-wall case; Auto Walk is not part of the route-finder family).
+  - Corrected two cross-references after the final review: Reach no longer
+    calls Ghost Hand a block-distance variant, and Chest ESP no longer claims
+    ESP has its own renderer.
+  - Line endings kept CRLF: 814/814 before, 1031/1031 after, zero bare LF.
+
+AI_CHANGELOG.txt: this entry.
+
+Build: not run - documentation only, no source touched.
