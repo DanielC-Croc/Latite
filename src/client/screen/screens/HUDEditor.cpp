@@ -21,6 +21,13 @@
 #include <client/feature/module/script/JsTextModule.h>
 #include <glm/gtc/matrix_transform.hpp>
 
+namespace {
+    bool isFreeMoveHeld() {
+        auto& keyboard = Latite::getKeyboard();
+        return keyboard.isKeyDown(VK_SHIFT) || keyboard.isKeyDown(VK_LSHIFT) || keyboard.isKeyDown(VK_RSHIFT);
+    }
+}
+
 HUDEditor::HUDEditor()
     : dragMod(nullptr)
     , resizeMod(nullptr) {
@@ -500,6 +507,12 @@ void HUDEditor::doDragging() {
             dragMod = nullptr;
         } else {
             dragMod->setPos(cursorPos - dragOffset);
+            if (isFreeMoveHeld()) {
+                // Shift means pixel-perfect placement: clear the stored snap so
+                // the module does not jump back to an alignment after release.
+                dragMod->snappingX = SnapValue();
+                dragMod->snappingY = SnapValue();
+            }
         }
         return;
     }
@@ -547,6 +560,11 @@ void HUDEditor::doDragging() {
 }
 
 void HUDEditor::doSnapping(Vec2 const&) {
+    // Holding Shift while dragging disables all alignment: no guide lines, no
+    // snapping to edges/centres, and no re-application of an old snap. Only do
+    // this in the editor; Shift is also the sneak key during normal gameplay.
+    if (isActive() && isFreeMoveHeld()) return;
+
     auto ssx = Latite::getRenderer().getScreenSize();
     Vec2 ss = { ssx.width, ssx.height };
     auto& mousePos = SDK::ClientInstance::get()->cursorPos;

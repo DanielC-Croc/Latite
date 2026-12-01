@@ -1,4 +1,5 @@
 #pragma once
+#include "EspOverride.h"
 #include "client/feature/module/Module.h"
 
 // Draws the collision boxes of entities in the world, optionally with a line
@@ -7,8 +8,16 @@ class Hitboxes : public Module {
 public:
     Hitboxes();
 
+    // ESP drives this module while it is on: throughWalls draws the boxes over
+    // the world, showInvisible keeps boxes on invisible actors and playersOnly
+    // replaces this module's own Only players setting. A default-constructed
+    // override leaves every setting alone.
+    void setEspOverride(EspOverride const& value);
+
 private:
     void onRenderLevel(Event& ev);
+
+    EspOverride esp;
 
     ValueType boxColor = ColorValue(1.f, 1.f, 1.f, 1.f);
     ValueType onlyPlayers = BoolValue(false);

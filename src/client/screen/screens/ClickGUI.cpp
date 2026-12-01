@@ -124,10 +124,14 @@ void ClickGUI::buildTree() {
     modules.id = "modules";
     modules.label = L"Modules";
     modules.children.push_back({ "modules.game", L"Game", NodeKind::ModuleGroup, Module::GAME });
+    modules.children.push_back({ "modules.cheat", L"Cheat", NodeKind::ModuleGroup, Module::CHEAT });
     modules.children.push_back({ "modules.development", L"Testing", NodeKind::ModuleGroup, Module::DEVELOPMENT });
+    modules.children.push_back({ "modules.hud", L"HUD", NodeKind::ModuleGroup, Module::HUD });
+    modules.children.push_back({ "modules.script", L"Scripts", NodeKind::ModuleGroup, Module::SCRIPT });
     {
         // Broken development leftovers get their own opt-in tab so the Testing
-        // list stays readable. It is skipped entirely while the setting is off.
+        // list stays readable. It is skipped entirely while the setting is off,
+        // and it sits last because it is the tab that gets opened least.
         GuiNode notWorking;
         notWorking.id = "modules.notworking";
         notWorking.label = L"NOT WORKING";
@@ -136,8 +140,6 @@ void ClickGUI::buildTree() {
         notWorking.requiresNotWorkingTab = true;
         modules.children.push_back(std::move(notWorking));
     }
-    modules.children.push_back({ "modules.hud", L"HUD", NodeKind::ModuleGroup, Module::HUD });
-    modules.children.push_back({ "modules.script", L"Scripts", NodeKind::ModuleGroup, Module::SCRIPT });
 
     GuiNode plugins;
     plugins.id = "plugins";
@@ -245,6 +247,8 @@ void ClickGUI::rebuildFlatNodes() {
 
 std::string ClickGUI::nodeIdForCategory(Module::Category category) const {
     switch (category) {
+    case Module::CHEAT:
+        return "modules.cheat";
     case Module::DEVELOPMENT:
         return "modules.development";
     case Module::NOT_WORKING:

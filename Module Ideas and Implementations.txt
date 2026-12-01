@@ -22,6 +22,11 @@ HOW TO USE THIS FILE
   development-only tab that stays hidden until "NOT WORKING tab" is enabled
   in Config -> Client. Nothing in that tab works; it only keeps the broken
   experiments out of Testing.
+  The tab itself is listed last under Modules, since it is the
+  tab that gets opened least.
+- Modules under Modules -> Cheat are the deliberately unfair client-side
+  utilities (see through walls, invisible players, ...). That tab is always
+  visible, and each module states what it turns on for itself.
 - Latite reference source lives in C:\dev\LatiteREF. Keep Latite's copyright
   and license notice on every copied file, and adapt it to our Module/Setting
   APIs and our ClickGUI instead of bringing their UI across.
@@ -150,8 +155,7 @@ GAME
                     Hit indicator colours the crosshair target via
                     HitResult::hitPos; confirmed in game.
 
-TESTING
-  HealthIndicator   Health bar above entities, with Only players.   NEEDS CHECK
+  HealthIndicator   Health bar above entities, with Only players.   WORKING
                     New 2026-11-30 (user idea). Draws a compact
                     health bar above each entity's head through
                     WorldToScreen + D2D. The fill runs red -> yellow
@@ -162,9 +166,11 @@ TESTING
                     Opacity slider (0.05-1, default 0.75) scales the
                     fill and backing. Spectator/invisible actors are
                     skipped; the 2026-11-30 solid-block occlusion check
-                    was removed because it hid every bar. Not retested
-                    in game yet; stays in Testing.
-  Nametags          Extra configurable info on player nametags.      NEEDS CHECK
+                    was removed because it hid every bar.
+                    Confirmed by the user in game (2026-12-01);
+                    moved to Game.
+
+  Nametags          Extra configurable info on player nametags.      WORKING
                     New 2026-11-30 (user idea). Writes the format
                     string into the actor's nametag, not only into the
                     rendered text, so Bedrock measures the black plate
@@ -177,7 +183,65 @@ TESTING
                     Settings: Format, Range, Only visible. Invisible/
                     spectator players are skipped; with Only visible,
                     players behind solid blocks are skipped.
-                    Not retested in game yet; stays in Testing.
+                    Confirmed by the user in game (2026-12-01);
+                    moved to Game.
+
+CHEAT
+  ESP               Extend Hitboxes and Health Indicator through walls. NEEDS CHECK
+                    New 2026-12-01 (user idea), first module of the
+                    Cheat tab. ESP draws nothing itself: it turns the
+                    regular Hitboxes module on and hands it an
+                    override (EspOverride.h) that boxes invisible
+                    actors, drops the block occluder for the hit
+                    indicator and draws with the same depthless
+                    material BlockOutline and ChunkBorders use for
+                    render-through, falling back to the normal
+                    material if the build lacks it. Show health turns
+                    Health Indicator on too and lets its bars ignore
+                    invisibility and range. Only players (default on)
+                    is ESP's own filter and replaces both modules'
+                    setting while ESP is on. ESP remembers whether it
+                    enabled either module and turns only those off
+                    again, clearing both overrides first. A sync on
+                    the tick after enabling stops config load order
+                    from disabling Hitboxes behind it; after that the
+                    modules stay user-controlled. Not checked in game.
+  LowFire           Shrink the first-person fire overlay.     ★ **NOT WORKING**
+                    New 2026-11-30 (user idea). Fire height slider
+                    0-15, matching the 16 subpacks of the user's
+                    Low Fire V1.0.9 pack: 0 is a fully transparent
+                    strip (no flames), 6 is about 30% of vanilla,
+                    15 is the full vanilla height. All 16 fire_0 and
+                    fire_1 strips are embedded verbatim as
+                    assets/fire_*_h0..h15.png, so nothing is
+                    resampled. While enabled, the texture group's
+                    fire_0/fire_1 entries are swapped to the chosen
+                    height; the game's own texture is recorded the
+                    first time the module replaces it and put back
+                    on disable, and the module's own strips are
+                    never recorded as that original. The
+                    module never adds a map key of its own: an
+                    invented ResourceLocation carries zero hashes,
+                    so if the group has no fire entry yet it asks
+                    the game to load the real one first.
+                    The chosen height is re-applied on a short
+                    cadence so a texture-group rebuild at world load
+                    cannot silently drop it. Enabling still has to
+                    happen before the world (and its texture atlas)
+                    loads; inject at the main menu and then join.
+                    Logs "Low Fire: height N applied to ..." on the
+                    first successful swap, or a warning naming the
+                    step that failed. Still not checked in game.
+                    Parked 2026-12-01: three attempts never
+                    changed the overlay in game, so this needs
+                    manual intervention before it can work -
+                    the pack installed as a real resource pack,
+                    or a hook on the screen effect renderer that
+                    the texture swap cannot reach. The module
+                    now calls markNotWorking(), registers no
+                    listeners and does not persist enabled, so
+                    none of the parked code can touch textures.
+
   OffhandKey        Swap the selected hotbar item with your offhand. ★ **NOT WORKING**
                     New 2026-11-30 (user idea). Default key F; the
                     module handles its own key and swaps once per
@@ -193,26 +257,32 @@ TESTING
                     client applies the response. Since Pass 143 the
                     module registers no listeners, so the parked code
                     sends no packets and cannot desync the inventory.
-  FastInventory     Instant Java-style inventory.                 NEEDS CHECK
-                    New 2026-11-30 (user idea). Opens the inventory
-                    on the same frame E is pressed by feeding a
+
+  FastInventory     Instant Java-style inventory.                 ★ **NOT WORKING**
+                    New 2026-11-30 (user idea). Opened the inventory
+                    on the same frame E was pressed by feeding a
                     fabricated inventory ContainerOpen through the
                     client's own packet handler, instead of waiting
                     for the server's reply. The normal Interact still
-                    reaches the server, so item moves stay valid; the
-                    matching server open is swallowed. A late reply
-                    after a quick close is cancelled and answered
-                    with a close packet. While enabled it turns off
-                    Bedrock's Screen Animations setting (the
-                    slide/fade) and restores it on disable. Flarial's
-                    equivalent is known to desync on some servers
-                    such as Hive; if that happens, leave this in
-                    Testing. Not tested in game yet; stays in
-                    Testing.
+                    reached the server, so item moves stayed valid;
+                    the matching server open was swallowed. A late
+                    reply after a quick close was cancelled and
+                    answered with a close packet. While enabled it
+                    turned off Bedrock's Screen Animations setting.
+                    Parked 2026-11-30: with a saved enabled flag the
+                    fabricated open could fail to attach while the
+                    real server open was swallowed, leaving E unable
+                    to open the inventory. The module now calls
+                    markNotWorking(), registers no listeners, does not
+                    touch Screen Animations, and does not persist
+                    enabled. A rework has to go through the game's own
+                    container manager.
+
   ItemTooltip       Durability and NBT tags in item tooltips.   ★ **NOT WORKING**
                     Unvaulted 2026-11-29; does not work in game.
                     Parked like Arrow Cycler; the ClickGUI shows the
                     yellow * NOT WORKING badge next to its name.
+
   ShulkerPreview    Contents of the hovered shulker box.         ★ **NOT WORKING**
                     Unvaulted 2026-11-29; does not work in game.
                     Parked like Arrow Cycler; the ClickGUI shows the
@@ -221,6 +291,7 @@ TESTING
                     each hover stage (controller, record, slot, item,
                     NBT) for troubleshooting. Player inventory only;
                     chests and other containers are not resolved.
+
   ArrowCycler       Cycles the arrow stacks in your inventory.   ★ **NOT WORKING**
                     New 2026-11-29 (user idea): the module key (V)
                     rotates every arrow stack into the next arrow
@@ -238,6 +309,7 @@ TESTING
                     no log spam, and the temporary PacketDump hook
                     (which wrote %TEMP%\latite_itemstack_dump.txt
                     and printed [PacketDump] chat lines) is deleted.
+
   PlayerNotifier    Join and leave announcements and log.            NEEDS CHECK
                     New 2026-11-29. Compares Level::getPlayerList
                     once a tick, seeds silently on level change.
@@ -246,6 +318,7 @@ TESTING
                     Latite/PlayerLogs/players-YYYY-MM-DD.txt. Chat
                     now uses the queued path, not display(). Not
                     tested in game yet.
+
 
 MODULE SYSTEMS
 --------------
@@ -709,6 +782,7 @@ stays hidden in the ClickGUI until "NOT WORKING tab" is enabled in
 Config -> Client; that setting's description states plainly that nothing in
 the tab works and it is strictly for development. A module moves there
 automatically when its constructor calls markNotWorking(), which also adds
-the yellow * NOT WORKING badge. Arrow Cycler, Item Tooltip, Shulker Preview
-and Offhand Key are there now and should be scrapped or fully redone.
+the yellow * NOT WORKING badge. Arrow Cycler, Item Tooltip, Shulker Preview,
+Offhand Key and Fast Inventory are there now and should be scrapped or
+fully redone.
 Nothing is vaulted; the old vault index was deleted.

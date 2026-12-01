@@ -33,6 +33,7 @@
 #include "modules/game/ToggleSneak.h"
 #include "modules/game/ToggleSprint.h"
 #include "modules/game/Fullbright.h"
+#include "modules/game/LowFire.h"
 #include "modules/hud/ClientTimeWeather.h"
 #include "modules/game/LowHealthIndicator.h"
 #include "modules/hud/FPSCounter.h"
@@ -47,6 +48,7 @@
 #include "modules/game/ThirdPersonNametag.h"
 #include "modules/game/HealthIndicator.h"
 #include "modules/game/Nametags.h"
+#include "modules/game/Esp.h"
 #include "modules/game/OffhandKey.h"
 #include "modules/game/FastInventory.h"
 #include "modules/misc/CommandShortcuts.h"
@@ -87,6 +89,7 @@ ModuleManager::ModuleManager() {
     this->items.push_back(std::make_shared<ToggleSneak>());
     this->items.push_back(std::make_shared<ToggleSprint>());
     this->items.push_back(std::make_shared<Fullbright>());
+    this->items.push_back(std::make_shared<LowFire>());
     this->items.push_back(std::make_shared<ClientTimeWeather>());
     this->items.push_back(std::make_shared<LowHealthIndicator>());
     this->items.push_back(std::make_shared<ComboDisplay>());
@@ -94,6 +97,7 @@ ModuleManager::ModuleManager() {
     this->items.push_back(std::make_shared<ItemNotifier>());
     this->items.push_back(std::make_shared<Freelook>());
     this->items.push_back(std::make_shared<Hitboxes>());
+    this->items.push_back(std::make_shared<Esp>());
     this->items.push_back(std::make_shared<BlockOutline>());
     this->items.push_back(std::make_shared<ChunkBorders>());
     this->items.push_back(std::make_shared<BehindYou>());

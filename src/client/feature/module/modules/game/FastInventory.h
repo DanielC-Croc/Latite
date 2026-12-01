@@ -12,6 +12,9 @@ class FastInventory : public Module {
 public:
     FastInventory();
 
+    // Parked: never let a saved enabled flag keep a broken inventory hook armed.
+    bool shouldPersistEnabled() override { return false; }
+
     void onEnable() override;
     void onDisable() override;
 

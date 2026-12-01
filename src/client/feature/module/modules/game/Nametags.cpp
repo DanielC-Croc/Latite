@@ -47,7 +47,7 @@ namespace {
 
 Nametags::Nametags()
     : Module("nametags", L"Nametags", L"Adds configurable info to other players' nametags.",
-             Module::DEVELOPMENT) {
+             Module::GAME) {
     listen<RenderNameTagEvent>((EventListenerFunc)&Nametags::onRenderNameTag);
     listen<PacketReceiveEvent>((EventListenerFunc)&Nametags::onPacketReceive);
     listen<TickEvent>((EventListenerFunc)&Nametags::onTick);

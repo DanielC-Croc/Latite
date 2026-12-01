@@ -1,4 +1,5 @@
 #pragma once
+#include "EspOverride.h"
 #include "client/feature/module/Module.h"
 
 // Draws a small health bar above each entity's head in the world, optionally
@@ -9,8 +10,15 @@ class HealthIndicator : public Module {
 public:
     HealthIndicator();
 
+    // ESP drives this module while it is on: bars ignore the invisibility and
+    // range filters, and playersOnly replaces this module's own Only players
+    // setting. A default-constructed override leaves every setting alone.
+    void setEspOverride(EspOverride const& value);
+
 private:
     void onRenderOverlay(Event& ev);
+
+    EspOverride esp;
 
     ValueType range = FloatValue(48.f);
     ValueType onlyPlayers = BoolValue(false);

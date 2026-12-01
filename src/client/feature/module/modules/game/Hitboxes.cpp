@@ -43,7 +43,8 @@ struct BoxEntry {
 // Draws every segment as one immediate line-list mesh. This is the same path
 // the scripting Graphics3D object uses, so it matches the in-game render state.
 void drawLines(SDK::ScreenContext* ctx, SDK::LevelRenderer* levelRenderer, const std::vector<LineSegment>& lines,
-               const StoredColor& color) {
+               const StoredColor& color, SDK::MaterialPtr* material) {
+    if (!material || !material->self) return;
     if (lines.empty()) return;
 
     auto tess = ctx->tess;
@@ -62,7 +63,7 @@ void drawLines(SDK::ScreenContext* ctx, SDK::LevelRenderer* levelRenderer, const
         tess->vertex(line.b.x - origin.x, line.b.y - origin.y, line.b.z - origin.z);
     }
 
-    SDK::MeshHelpers::renderMeshImmediately(ctx, tess, SDK::MaterialPtr::getSelectionBoxMaterial());
+    SDK::MeshHelpers::renderMeshImmediately(ctx, tess, material);
 }
 
 void addBoxEdges(std::vector<LineSegment>& out, const AABB& box) {
@@ -197,6 +198,10 @@ Hitboxes::Hitboxes()
     listen<RenderLevelEvent>(static_cast<EventListenerFunc>(&Hitboxes::onRenderLevel));
 }
 
+void Hitboxes::setEspOverride(EspOverride const& value) {
+    esp = value;
+}
+
 void Hitboxes::onRenderLevel(Event& evGeneric) {
     auto& ev = reinterpret_cast<RenderLevelEvent&>(evGeneric);
 
@@ -215,7 +220,9 @@ void Hitboxes::onRenderLevel(Event& evGeneric) {
 
     SDK::LocalPlayer* self = client->getLocalPlayer();
     const bool includeItems = std::get<BoolValue>(items);
-    const bool playersOnly = std::get<BoolValue>(onlyPlayers);
+    // ESP's own Only players replaces this module's setting while it is on.
+    const bool playersOnly = esp.active ? esp.playersOnly : std::get<BoolValue>(onlyPlayers).value;
+    const bool hideInvisible = !(esp.active && esp.showInvisible);
     const bool drawEyeLine = std::get<BoolValue>(showEyeLine);
     const bool drawLookingAt = std::get<BoolValue>(showLookingAt);
 
@@ -232,8 +239,8 @@ void Hitboxes::onRenderLevel(Event& evGeneric) {
         if (!actor->aabbShape || !actor->stateVector) continue;
 
         // Spectators and invisible players are not rendered by the game, so
-        // their boxes must not be drawn either.
-        if (actor->isInvisible()) continue;
+        // their boxes must not be drawn either, unless ESP asks for them.
+        if (hideInvisible && actor->isInvisible()) continue;
 
         if (playersOnly && !actor->isPlayer()) continue;
         if (actor->isItem() && !includeItems) continue;
@@ -304,7 +311,9 @@ void Hitboxes::onRenderLevel(Event& evGeneric) {
                 aimed = true;
             }
 
-            if (aimed && distance <= bestDistance && distance <= wallDistance + 0.05f) {
+            // ESP deliberately reads through walls, so it drops the block occluder.
+            const bool wallBlocked = !(esp.active && esp.throughWalls) && distance > wallDistance + 0.05f;
+            if (aimed && distance <= bestDistance && !wallBlocked) {
                 bestDistance = distance;
                 targetIndex = static_cast<int>(i);
             }
@@ -348,9 +357,19 @@ void Hitboxes::onRenderLevel(Event& evGeneric) {
         }
     }
 
-    drawLines(screenContext, levelRenderer, boxLines, std::get<ColorValue>(boxColor).getMainColor());
+    // ESP with See through walls uses the same depthless material the block
+    // outline and chunk borders use for their render-through option, and falls
+    // back to the normal material if this build does not provide it, so a
+    // missing material cannot blank the boxes entirely.
+    SDK::MaterialPtr* material = SDK::MaterialPtr::getSelectionBoxMaterial();
+    if (esp.active && esp.throughWalls) {
+        if (auto* through = SDK::MaterialPtr::getUIColor(); through && through->self) material = through;
+    }
+
+    drawLines(screenContext, levelRenderer, boxLines, std::get<ColorValue>(boxColor).getMainColor(), material);
     drawLines(screenContext, levelRenderer, indicatorLines,
-              std::get<ColorValue>(hitIndicatorColor).getMainColor());
-    drawLines(screenContext, levelRenderer, eyeLines, std::get<ColorValue>(eyeLineColor).getMainColor());
-    drawLines(screenContext, levelRenderer, lookLines, std::get<ColorValue>(lookingAtColor).getMainColor());
+              std::get<ColorValue>(hitIndicatorColor).getMainColor(), material);
+    drawLines(screenContext, levelRenderer, eyeLines, std::get<ColorValue>(eyeLineColor).getMainColor(), material);
+    drawLines(screenContext, levelRenderer, lookLines, std::get<ColorValue>(lookingAtColor).getMainColor(),
+              material);
 }

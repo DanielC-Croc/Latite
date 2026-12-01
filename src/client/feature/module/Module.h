@@ -12,6 +12,9 @@ class Module : public Listener, public Feature, public std::enable_shared_from_t
 public:
     enum Category {
         GAME,
+        // Client-side utilities that are deliberately not fair-play, filed under
+        // Modules -> Cheat.
+        CHEAT,
         HUD,
         GAMEHUD,
         SCRIPT,

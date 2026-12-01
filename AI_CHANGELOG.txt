@@ -2876,3 +2876,274 @@ Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 4,988,416
 bytes at 16:18 (Nov 30). Not verified in game: needs an inject to confirm the
 remembered profile reopens, a chat message with MessageLogger off to confirm no
 path line, and a click of Overwrite to confirm the profile file updates.
+
+=== Pass 145 - Low Fire module (2026-11-30) ===
+The first-person fire overlay is not textures/flame_atlas: that atlas is used
+by the burning-entity flame billboard and mobflame particles. Bedrock's screen
+fire samples the block fire flipbooks, textures/blocks/fire_0 and
+textures/blocks/fire_1; two published low-fire packs were checked and both
+only replace those two 16x512 strips (plus soul fire for world blocks).
+
+LowFire embeds the vanilla fire_0/fire_1 strips, shifts every 16x16 frame down
+by (100 - height)% of the frame, and writes the pair to %TEMP%. The first UI
+frame loads the generated PNGs through MinecraftUIRenderContext::getTexture
+with ResourceFileSystem::Raw and swaps both BedrockTexture entries in the
+TextureGroup map at MinecraftUIRenderContext+0x58 / TextureGroup+0x1A8. The
+swap runs on UI frames because they exist on the main menu before a world is
+joined. It re-applies every 120 UI frames without regenerating the PNGs so a
+rebuilt texture group is patched again. Disabling generates the 100% pair and
+puts the full-height textures back. Height slider: 1-100%, default 50%.
+
+Limits: the module uses the embedded vanilla fire strips, so a resource pack's
+custom fire texture is replaced while Low Fire is on. The screen overlay may
+keep a cached TexturePtr; if so the swap will not be visible until the game
+reloads that texture. Both the TextureGroup offset and the cached-pointer
+behaviour still need an in-game check.
+
+Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 5,027,328
+bytes at 16:56 (Nov 30). Not viewed in game.
+
+=== Pass 146 - Fast Inventory parked after inventory lockout (2026-11-30) ===
+The saved config had FastInventory enabled. That module intercepts the
+Interact(OpenInventory) that E sends, feeds a fabricated inventory
+ContainerOpen through the client packet handler, and then cancels the real
+server ContainerOpen. If the fabricated screen does not attach, the server
+open is already swallowed and E appears to do nothing; this is the "can't
+open inventory again" report. It is the same failure mode the docs warned
+about for Hive.
+
+FastInventory now calls markNotWorking() in its constructor, registers no
+send/receive listeners, no longer disables Screen Animations, and overrides
+shouldPersistEnabled() to false so a saved enabled=true cannot keep it armed.
+The old implementation is left in place for a future rework that goes
+through the game's own container manager. OffhandKey was already parked and
+still registers no listeners. Low Fire is untouched and still enabled in the
+same config.
+
+Immediate workaround for the running game: toggle Fast Inventory off in
+Modules -> Testing (if the old DLL is loaded), then leave and rejoin the world
+so the server drops the container it opened when the fabricated screen failed
+to attach. Ejecting and reinjecting the new DLL also works after a rejoin; the
+new build ignores the saved enabled flag. Not tested in game.
+
+Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 5,026,304
+bytes at 17:11 (Nov 30).
+
+=== Pass 147 - HUD Shift free-move and Low Fire map fix (2026-12-01) ===
+User: holding Shift while dragging in the HUD editor should stop snapping and
+allow pixel-by-pixel placement anywhere; Low Fire still did not change the
+fire texture at all.
+
+HUD editor
+    src/client/screen/screens/HUDEditor.cpp
+        - Added isFreeMoveHeld() checking VK_SHIFT/VK_LSHIFT/VK_RSHIFT.
+        - doDragging() clears the dragged module's snappingX/snappingY while
+          Shift is held, so it stays free after the mouse is released.
+        - doSnapping() returns early only while the editor is active and Shift
+          is held: no guide lines, no edge/centre/module snapping, and no
+          re-application of an old snap. Shift (sneak) during normal gameplay
+          is left alone.
+
+Low Fire
+    src/mc/common/client/renderer/TextureGroup.h
+        - BedrockTexture now has the real three shared_ptrs (albedo, MERS,
+          normal), 0x30 bytes, instead of a single 0x10 shared_ptr.
+    src/client/feature/module/modules/game/LowFire.cpp
+        - The swap no longer depends on the ResourceLocation stored in the
+          returned TexturePtr, which can be null or point at a different key
+          on 1.26. It now matches the TextureGroup map keys by the fire_0 and
+          fire_1 paths and replaces every matching entry, including .png
+          variants, so whichever key the screen effect uses is covered.
+        - If a fire texture is not in the map yet, it asks getTexture to load
+          the original and retries the path match.
+        - Generated external textures are retried with forward-slash paths.
+        - Added one-shot Logger warnings for generation, external-load, and
+          map-lookup failures, plus an info line when the swap is applied, so
+          latest.log shows which step is failing if it still does not change.
+
+Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 5,028,864
+bytes at 23:00 (Nov 30). Not verified in game. Low Fire may need a relog if
+the DLL was injected while already in a world; the screen effect can keep a
+texture loaded before the first UI frame.
+
+=== Pass 148 - Low Fire is now an enable-only 30% shrink (2026-11-30) ===
+User: Low Fire still did not change the fire texture. Instead of the
+adjustable height, make it a plain toggle that shrinks the overlay to about
+30% of its normal size; if that still fails the user will supply the files of
+a real low-fire texture pack to embed.
+
+What Bedrock actually draws
+    The first-person fire effect is FullScreenEffectRenderer, owned by
+    InGamePlayScreen. It samples the terrain atlas flipbook tiles fire_0 and
+    fire_1 declared in terrain_texture.json / flipbook_textures.json, not a
+    standalone screen-effect texture. That is why patching a texture-group
+    entry can do nothing: once the atlas or the screen effect has built its
+    texture, the effect keeps using it. Published low-fire packs work because
+    they are loaded before the atlas is built. The module therefore has the
+    best chance when the DLL is injected at the main menu, before a world
+    (and its atlas) is loaded.
+
+LowFire
+    src/client/feature/module/modules/game/LowFire.cpp
+        - Removed the 1-100% height slider and its setting. The module is a
+          plain toggle with a fixed 30% flame height.
+        - writeLoweredTexture now finds the opaque rows of each 16x16 frame
+          and scales that band to 30% of its height at the bottom of the
+          frame. The old uniform shift wasted most of the reduction on the
+          transparent top rows: at 30% only about two rows of a 13-row flame
+          survived, so even a working swap would have looked almost empty.
+        - The generated PNG keeps the percentage in its temp file name, so
+          toggling between 30% and 100% makes the game load new bytes rather
+          than reuse a texture already cached under the same path.
+        - If the texture map has no fire entry after asking the game to load
+          the original, installFireEntry adds the lowered texture under the
+          canonical fire path, so the screen effect's first lookup gets it.
+        - Added a check that the map's first key is a non-empty path before
+          iterating; a wrong texture-group offset now logs a warning instead
+          of walking a bogus map.
+        - The applied log line now includes the number of map entries changed.
+
+Limits: the module still uses the embedded vanilla fire strips, so it cannot
+match a resource pack's custom fire texture. If the flames still look vanilla,
+the remaining step is the texture-pack route: embedding the user's pack
+textures and loading them as a pack, rather than swapping a texture pointer
+the effect may already hold.
+
+Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 5028864 bytes
+at 23:44 (Nov 30). Not verified in game.
+
+Pass 149 - Low Fire uses the real low-fire pack textures (2026-12-01)
+  User supplied the "Low Fire V1.0.9" resource pack (subpacks height_0..15).
+  The height_0 subpack is, by construction, the shortest flames the pack
+  offers, and its fire_0/fire_1 strips are the same 16x512 layout as vanilla.
+  - assets/fire_0_base.png and assets/fire_1_base.png now contain the pack's
+    subpacks/height_0 textures/blocks/fire_0.png and fire_1.png. They are
+    already ~30% of the vanilla flame height, so no extra downscaling is
+    needed; fireScale is 1.0 and shows the pack's flames unchanged, keeping
+    the pack's hand-drawn pixels and animation instead of resampling.
+  - Nothing else changed: the swap still installs/replaces the
+    textures/blocks/fire_0 and fire_1 texture-group entries on UI frames,
+    so it must still be injected at the main menu, before the world (and
+    its terrain atlas) loads.
+  - CMakeLists.txt already globs assets/*, so both PNGs are embedded and
+    linked through the existing fire_0_base_png / fire_1_base_png symbols;
+    the build relinked both resources.
+
+Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 5004800
+bytes at 00:14 (Dec 1). Not verified in game.
+
+Pass 150 - Low Fire height slider, NOT WORKING tab last, two modules moved to Game (2026-12-01)
+  Low Fire is configurable the way the pack is. The user's "Low Fire V1.0.9"
+  pack ships 16 subpacks (height_0 .. height_15); measuring every strip frame by
+  frame gives height_0 a fully transparent image (no flames at all) and
+  height_15 10..15 content rows per frame, i.e. the vanilla flame height.
+  - All 16 fire_0 and fire_1 strips are embedded verbatim as
+    assets/fire_0_h0..h15.png and assets/fire_1_h0..h15.png (32 resources).
+    InitResources.h declares all of them; assets/fire_0_base.png and
+    fire_1_base.png are gone.
+  - New "Fire height" slider, 0-15, default 6 (about 30% of vanilla). The
+    module writes the selected pair to temp files and swaps the texture group's
+    fire_0/fire_1 entries to them. The strips are used as shipped, so the whole
+    WIC scaling pipeline from Pass 148 is deleted along with its failure modes.
+  - Disable puts the game's own texture back, but only into entries that still
+    point at the module's texture; a group rebuilt at world load keeps the
+    game's data. Every texture the module has installed is remembered, so a
+    height change (which leaves the previous strip in the entry) can never
+    record a low fire strip as the original. An entry with no recorded
+    original is left alone rather than set to null. Writing a 100% copy, as
+    Pass 148 did, would have restored the pack's strip, not the game's fire.
+  - The module never invents a texture-map key. A ResourceLocation built here
+    has zero path/full hashes, so a synthetic entry could be ordered and looked
+    up wrongly by the game's own comparator; instead, when the group has no
+    fire entry yet, the module asks the game to load the real one through the
+    pack lookup and then swaps the entry the game added.
+  - The chosen height is re-applied every 30 UI frames so a texture-group
+    rebuild at world load cannot silently drop the swap. Loaded textures are
+    cached per height, so a re-apply does not force another decode/upload.
+  - Key matching covers the resource path and its .png spelling only; bare
+    atlas tile names were dropped because nothing showed they exist.
+  - Success logs "Low Fire: height N applied to X texture map entries (...)",
+    and the bracket says whether fire was already loaded or the module had to
+    ask the game for it, i.e. whether the swap preceded the texture atlas.
+    Failures name the step that failed, and a swap that matched nothing lists
+    the fire keys the group does have.
+  - Texture loading uses ResourceFileSystem::Raw with native separators, then
+    with forward slashes, the same combination the scripting textures use.
+
+  ClickGUI: the NOT WORKING tab now sits below Scripts, so it is the last tab
+  under Modules. HealthIndicator and Nametags moved from Testing to Game
+  (Module::GAME) after the user confirmed both work perfectly in game.
+
+Audits: pass 1 found the synthetic key (hashes unset, ordering unsafe) and the
+unconditional restore (stale pointers after a texture-group rebuild); pass 2
+found the stale original after a rebuild; pass 3 found that a height change
+recorded the previous height's strip as the original, which would have left
+low fire installed after disabling. All are fixed above, along with the dead
+apply() wrapper, the four-entry filesystem ladder and the duplicated
+resource arrays that the audits called out.
+
+Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 5253632
+bytes at 00:44 (Dec 1). Not verified in game.
+
+Pass 151 - Low Fire parked as NOT WORKING (2026-12-01)
+  Three mechanisms were tried (vanilla strips shifted, content-aware 30% scaling,
+  then the user's Low Fire V1.0.9 subpacks driven by a slider) and the
+  first-person fire overlay never changed in game. The texture group's
+  fire_0/fire_1 entries are not what the screen effect renders, and closing that
+  gap needs either the pack installed as a real resource pack or a hook on the
+  screen effect renderer, both of which need the user.
+  - LowFire's constructor now calls markNotWorking(), so it is filed under
+    Modules -> NOT WORKING and carries the yellow badge.
+  - The RenderLayerEvent listener is gone: while parked the module registers no
+    listeners, applies nothing and cannot swap textures.
+  - shouldPersistEnabled() is false, so a saved enabled flag cannot arm it, the
+    same shape FastInventory and OffhandKey use.
+  - The Fire height slider and the full 0-15 pack assets stay in place for the
+    rework; nothing reads them while parked.
+
+  Docs: Low Fire moved out of Testing in Module Ideas (starred NOT WORKING, with
+  the reason and what un-parks it).
+
+Build: out/build/run-build.bat (cmake --build) exit 0. Not verified in game.
+
+Pass 152 - Crash review, Cheat tab, ESP (2026-12-01)
+  Crash reports: injecting while a world was already running, and ejecting then
+  leaving the world, both crashed after the Low Fire work.
+  - The only code added this session that writes into game memory outside its
+    own objects was Low Fire's texture-group surgery: it rewrote map nodes
+    through a raw offset (+0x1A8) reached through another raw offset (+0x58).
+    A bad offset is caught by the SEH guard on the read paths, but a write into
+    a plausible-looking wrong node corrupts the map or heap and only shows up
+    later, as a crash on world unload or at the next injection.
+  - Pass 151 parked Low Fire: its listener is gone, so none of that code runs
+    on inject, on toggle or at eject. That removes the mechanism behind both
+    reports. Nothing else changed this session (categories, tab order, HUD
+    editor shift free-move, FastInventory parking, ESP) touches game state at
+    inject time.
+  - Rechecked the eject order (completeEjectFromRenderThread -> hooks disable ->
+    inflight drain -> FreeLibraryAndExitThread) and the module shutdown path;
+    no new defect found there.
+  - Not reproducible here (no game, no dump), so this is a mechanism removed,
+    not a crash reproduced.
+
+  Cheat tab: Module::CHEAT is a new category and Modules -> Cheat is a new tab
+  after Game. ESP is the first module in it.
+  - ESP draws nothing itself. It enables Hitboxes and hands it an EspOverride
+    (modules/game/EspOverride.h) that includes invisible actors and drops the
+    block occluder for the hit indicator. See through walls uses the same
+    depthless material the block outline and chunk borders use, with a
+    fallback to the normal material so a missing UI material cannot blank
+    the boxes. Only players is ESP's own setting (default on) and replaces
+    both modules' setting while ESP is on.
+  - Show health also enables Health Indicator and lets its bars ignore
+    invisibility and range, so every player gets a bar through walls. With
+    Show health off no health override is set at all, so a Health Indicator
+    enabled by hand keeps its own filters.
+  - ESP remembers whether it enabled either module and turns only those off
+    again on disable; it clears both overrides first.
+  - A single sync on the tick after enabling stops config load order from
+    disabling Hitboxes after ESP turned it on. ESP does not keep re-enabling
+    anything: after that first sync both modules stay user-controlled.
+
+Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 5245952
+bytes at 01:27 (Dec 1). Not verified in game.

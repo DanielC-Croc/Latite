@@ -27,14 +27,17 @@ FastInventory::FastInventory()
              L"Opens your inventory instantly instead of waiting for the server, with no slide animation. "
              L"While enabled, Bedrock's Screen Animations setting is turned off and restored on disable.",
              Module::DEVELOPMENT) {
-    listen<SendPacketEvent>((EventListenerFunc)&FastInventory::onSendPacket);
-    listen<PacketReceiveEvent>((EventListenerFunc)&FastInventory::onPacketReceive);
+    // Parked 2026-11-30: the fabricated local ContainerOpen can leave the
+    // client with no usable inventory screen, because the server's real open
+    // is cancelled and the local screen does not always attach. Do not
+    // register listeners or touch Screen Animations until this goes through
+    // the game's own container manager.
+    markNotWorking();
 }
 
 void FastInventory::onEnable() {
     locallyOpened = false;
     awaitingServerOpen = false;
-    ensureScreenAnimationsDisabled();
 }
 
 void FastInventory::onDisable() {
