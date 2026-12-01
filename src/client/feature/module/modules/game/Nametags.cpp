@@ -62,32 +62,41 @@ Nametags::Nametags()
 }
 
 void Nametags::onEnable() {
+    std::lock_guard lock(stateMutex);
     baseTags.clear();
     swings.clear();
+
+    std::lock_guard infoLock(tagInfoMutex);
+    tagInfoByName.clear();
+    ++tagInfoEpoch;
 }
 
 void Nametags::onDisable() {
+    std::lock_guard lock(stateMutex);
+
     // Ejecting disables modules while the game is tearing down actors and
     // hooks. Touching players or sending packets there is what crashed.
-    if (Latite::get().isEjectQueued()) {
-        baseTags.clear();
-        swings.clear();
-        return;
-    }
-
-    auto* client = SDK::ClientInstance::get();
-    if (client && client->minecraft) {
-        if (auto* level = client->minecraft->getLevel()) {
-            for (SDK::Actor* actor : level->getRuntimeActorList()) {
-                if (!actor || !actor->isPlayer()) continue;
-                if (IsBadReadPtr(actor, sizeof(SDK::Player))) continue;
-                restoreNameTag(reinterpret_cast<SDK::Player*>(actor));
+    if (!Latite::get().isEjectQueued()) {
+        auto* client = SDK::ClientInstance::get();
+        if (client && client->minecraft) {
+            if (auto* level = client->minecraft->getLevel()) {
+                for (SDK::Actor* actor : level->getRuntimeActorList()) {
+                    if (!actor || !actor->isPlayer()) continue;
+                    if (IsBadReadPtr(actor, sizeof(SDK::Player))) continue;
+                    restoreNameTag(reinterpret_cast<SDK::Player*>(actor));
+                }
             }
         }
     }
 
     baseTags.clear();
     swings.clear();
+
+    // Bumping the epoch keeps a tick that started before this disable from
+    // publishing its map into the render cache afterwards.
+    std::lock_guard infoLock(tagInfoMutex);
+    tagInfoByName.clear();
+    ++tagInfoEpoch;
 }
 
 void Nametags::onPacketReceive(Event& evGeneric) {
@@ -98,10 +107,12 @@ void Nametags::onPacketReceive(Event& evGeneric) {
     auto* animate = static_cast<SDK::AnimatePacket*>(packet);
     if (animate->action != SDK::AnimatePacket::Action::Swing || animate->runtimeId == 0) return;
 
+    std::lock_guard lock(stateMutex);
     swings[animate->runtimeId].push_back(std::chrono::steady_clock::now());
 }
 
 int Nametags::targetCps(uint64_t runtimeId) {
+    std::lock_guard lock(stateMutex);
     auto it = swings.find(runtimeId);
     if (it == swings.end()) return 0;
 
@@ -138,38 +149,44 @@ std::string Nametags::buildExtra(SDK::Player* target, SDK::ClientInstance* clien
     return extra;
 }
 
-void Nametags::updatePlayer(SDK::Player* player, SDK::ClientInstance* client) {
-    if (!player || !client || !player->stateVector) return;
+bool Nametags::updatePlayer(SDK::Player* player, SDK::ClientInstance* client, TagInfo& out) {
+    std::lock_guard lock(stateMutex);
+    if (!player || !client || !player->stateVector) return false;
 
     const auto id = player->getRuntimeID();
     auto* self = client->getLocalPlayer();
-    if (!self || !self->stateVector || player == self) return;
+    if (!self || !self->stateVector || player == self) return false;
 
     const float distance = self->getPos().distance(player->getPos());
     if (distance > std::get<FloatValue>(range) || sight::isHiddenActor(player) ||
         (std::get<BoolValue>(onlyVisible) && !sight::canSee(client, player))) {
         restoreNameTag(player);
-        return;
+        return false;
     }
 
     auto it = baseTags.find(id);
     if (it == baseTags.end()) {
         std::string base = player->getNameTag();
-        if (base.empty()) return;
+        if (base.empty()) return false;
         it = baseTags.emplace(id, std::move(base)).first;
     }
 
     const std::string extra = buildExtra(player, client, distance);
     if (extra.empty()) {
         restoreNameTag(player);
-        return;
+        return false;
     }
 
     std::string full = it->second + extra;
     player->setNameTag(&full);
+
+    out.base = it->second;
+    out.extra = extra;
+    return true;
 }
 
 void Nametags::restoreNameTag(SDK::Player* player) {
+    std::lock_guard lock(stateMutex);
     if (!player || IsBadReadPtr(player, sizeof(SDK::Player))) return;
 
     const auto id = player->getRuntimeID();
@@ -188,13 +205,44 @@ void Nametags::onTick(Event&) {
     if (!client || !client->minecraft) return;
 
     auto* level = client->minecraft->getLevel();
-    if (!level) return;
+    if (!level) {
+        // Left the world without a disable: drop the cached lines so the next
+        // world does not reuse a name from the previous one.
+        std::lock_guard stateLock(stateMutex);
+        baseTags.clear();
+        swings.clear();
 
-    for (SDK::Actor* actor : level->getRuntimeActorList()) {
-        if (!actor || !actor->isPlayer()) continue;
-        if (IsBadReadPtr(actor, sizeof(SDK::Player))) continue;
-        updatePlayer(reinterpret_cast<SDK::Player*>(actor), client);
+        std::lock_guard infoLock(tagInfoMutex);
+        tagInfoByName.clear();
+        ++tagInfoEpoch;
+        return;
     }
+
+    // The cache is built off to the side and swapped in at the end, so the
+    // render thread never waits for a full tick's worth of sight checks.
+    uint64_t epoch = 0;
+    {
+        std::lock_guard infoLock(tagInfoMutex);
+        epoch = tagInfoEpoch;
+    }
+
+    std::unordered_map<std::string, TagInfo> built;
+    {
+        std::lock_guard stateLock(stateMutex);
+        for (SDK::Actor* actor : level->getRuntimeActorList()) {
+            if (!actor || !actor->isPlayer()) continue;
+            if (IsBadReadPtr(actor, sizeof(SDK::Player))) continue;
+
+            auto* player = reinterpret_cast<SDK::Player*>(actor);
+            TagInfo info;
+            if (updatePlayer(player, client, info) && !player->playerName.empty()) {
+                built[player->playerName] = std::move(info);
+            }
+        }
+    }
+
+    std::lock_guard infoLock(tagInfoMutex);
+    if (epoch == tagInfoEpoch) tagInfoByName = std::move(built);
 }
 
 void Nametags::onRenderNameTag(Event& evGeneric) {
@@ -204,48 +252,32 @@ void Nametags::onRenderNameTag(Event& evGeneric) {
     std::string* tag = ev.getNametag();
     if (!tag || tag->empty()) return;
 
-    SDK::ClientInstance* client = SDK::ClientInstance::get();
-    if (!client || !client->minecraft) return;
+    // The render hook only receives the nametag string, so match it against the
+    // map the tick filled. Nothing here touches an actor pointer, so a player
+    // that despawned since the last tick cannot be dereferenced. The longest
+    // matching name wins when the tag carries formatting around it, keeping
+    // "Alex" from claiming "Alex2"'s tag.
+    std::lock_guard infoLock(tagInfoMutex);
 
-    SDK::LocalPlayer* self = client->getLocalPlayer();
-    SDK::Level* level = client->minecraft->getLevel();
-    if (!self || !level || !self->stateVector) return;
+    TagInfo const* found = nullptr;
+    auto exact = tagInfoByName.find(*tag);
+    if (exact != tagInfoByName.end()) {
+        found = &exact->second;
+    } else {
+        size_t bestNameLength = 0;
+        for (auto const& [name, info] : tagInfoByName) {
+            if (name.empty() || tag->find(name) == std::string::npos) continue;
 
-    // The render hook only receives the nametag string, so find the player it
-    // belongs to by name. The longest matching name wins, keeping "Alex" from
-    // claiming "Alex2"'s tag.
-    SDK::Player* target = nullptr;
-    size_t bestNameLength = 0;
-    for (SDK::Actor* actor : level->getRuntimeActorList()) {
-        if (!actor || actor == self || !actor->isPlayer()) continue;
-        if (IsBadReadPtr(actor, sizeof(SDK::Player))) continue;
-
-        auto* player = reinterpret_cast<SDK::Player*>(actor);
-        const std::string& name = player->playerName;
-        if (name.empty() || tag->find(name) == std::string::npos) continue;
-
-        if (name.size() > bestNameLength) {
-            bestNameLength = name.size();
-            target = player;
+            if (name.size() > bestNameLength) {
+                bestNameLength = name.size();
+                found = &info;
+            }
         }
     }
-    if (!target || !target->stateVector) return;
+    if (!found) return;
 
-    const float distance = self->getPos().distance(target->getPos());
-    if (distance > std::get<FloatValue>(range) || sight::isHiddenActor(target) ||
-        (std::get<BoolValue>(onlyVisible) && !sight::canSee(client, target))) {
-        return;
-    }
-
-    const std::string extra = buildExtra(target, client, distance);
-    if (extra.empty()) return;
-
-    const auto id = target->getRuntimeID();
-    auto it = baseTags.find(id);
-    if (it == baseTags.end()) {
-        baseTags.emplace(id, *tag);
-        it = baseTags.find(id);
-    }
-
-    *tag = it->second + extra;
+    // Rebuild from the original tag instead of appending to what is already
+    // there: the actor's own nametag was set to base + extra in the tick, so
+    // appending would repeat the info.
+    *tag = found->base + found->extra;
 }

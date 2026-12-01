@@ -3147,3 +3147,77 @@ Pass 152 - Crash review, Cheat tab, ESP (2026-12-01)
 
 Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 5245952
 bytes at 01:27 (Dec 1). Not verified in game.
+
+=== Pass 153 - Player Notifier operator title and hot-path event dispatch (2026-12-01) ===
+User: particles lag the game badly (crystal explosion bursts, mace wind burst),
+and Player Notifier should stop logging joins and leaves and instead show a
+/title-styled "An operator is nearby: (username)" alert for nearby staff.
+
+Particles
+  - No client code was found that runs per particle. Checked every hook group
+    and every module: no particle module, no particle signature in
+    Addresses.h, and the hook list is per frame, per actor, per text or per
+    option call. The client has no handle on particles at all.
+  - Mojang's public report for Bedrock particles having no render-distance
+    limit (MCPE-128826, Confirmed, Won't Fix) covers 1.16.221 to 1.21.51, not
+    1.26.65, so it is evidence for how the engine behaves rather than a
+    confirmation on this build. It matches the report: the lag follows the
+    number of particles spawned, not the distance to them.
+  - What the client did add to every hooked engine call was an event dispatch:
+    a shared-lock, a scan of every registered listener and, when any listener
+    matched, a heap copy of the matching registrations plus a lock per
+    listener. The hooks themselves include calls the engine can reach many
+    times per frame (Options::getGamma, Dimension::getTimeOfDay,
+    Dimension::getSkyColor, ActorRenderDispatcher::render,
+    BaseActorRenderer::renderText). Eventing::dispatch now keeps listeners
+    bucketed by event hash, so a dispatch is one map lookup, and returns before
+    copying or locking when the event has no listener at all.
+  - Nametags clears its caches when a tick arrives with no level, so leaving a
+    world without a disable cannot leave last-world names in the render cache.
+  - Nametags no longer calls Level::getRuntimeActorList() once per nametag
+    drawn. Its tick stores the base tag and the extra text per player name, and
+    the render hook rebuilds the line from that cache. The cache holds strings
+    only, so the render thread cannot dereference an actor that despawned
+    between the tick and the draw. The tick builds that map on the side and
+    swaps it in under a mutex, and an epoch counter stops a tick that began
+    before a disable from republishing afterwards. baseTags and swings sit
+    behind the module's own recursive mutex, because a config or keybind toggle
+    can run on another thread than the tick.
+  - Not verified in game. This lowers the client's own cost during bursts; it
+    cannot remove the engine's particle rendering. If the lag survives, the
+    next step is a particle limiter, which needs a game spawn signature this
+    SDK does not have yet.
+
+Player Notifier
+  - src/client/feature/module/modules/misc/PlayerNotifier.h/.cpp rewritten.
+  - No more join/leave chat lines, no Level::getPlayerList diffing, no
+    Ignore yourself, no Log to file, no Latite/PlayerLogs writes.
+  - New behaviour: once a tick it collects players whose
+    Actor::getCommandPermissionLevel() is above 0, within Range (slider 8-128,
+    default 32 blocks), in the local player's dimension, excluding the local
+    player. Names are sorted by distance and drawn as
+    "An operator is nearby: A, B, C +N" with the client's bold font, centred
+    in the upper fifth of the screen, white with a black offset shadow, sized
+    from the window height so it reads like a /title line.
+  - The title fades in over 0.25 s, stays while an operator is in range and
+    fades out over the last 0.5 s of Alert time (slider 1-10 s, default 3)
+    after the last one leaves. It is skipped while a menu or inventory holds
+    the cursor, so it does not draw over the client UI.
+  - Ticks run on the game thread and the draw on the render thread, so the
+    alert state sits behind a mutex; the title string is built in the tick and
+    only copied out before drawing.
+  - State clears on disable, on leave game and it skips all work while an
+    eject is queued.
+  - The tick refuses a level the client has already left, so a queued tick
+    cannot walk a stale actor list. Dimensions are compared by name as well as
+    pointer, and an operator with no dimension object is skipped rather than
+    treated as local.
+  - Operator detection rests on Actor::getCommandPermissionLevel() reporting
+    the permission level Bedrock puts in the player list. That is the one
+    assumption to check in game: stand next to an actual operator.
+  - The module keeps its name, display name and Testing category. The ClickGUI
+    Player Logs page is left in place as a browser for files written before
+    this change; nothing appends to Latite/PlayerLogs any more.
+
+Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 5259776
+bytes at 15:44 (Dec 1). Not verified in game.

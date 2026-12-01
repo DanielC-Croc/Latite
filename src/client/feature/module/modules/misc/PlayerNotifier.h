@@ -1,30 +1,42 @@
 #pragma once
 #include "client/feature/module/Module.h"
-#include <set>
+#include <chrono>
+#include <mutex>
 #include <string>
+#include <vector>
 
-namespace SDK {
-    class Level;
-}
-
-// Prints a chat line when a player joins or leaves the level.
+// Shows a title on screen while an operator is nearby, so staff entering the
+// area is noticed without watching the player list or chat.
 class PlayerNotifier : public Module {
 public:
     PlayerNotifier();
 
+    void onEnable() override;
+    void onDisable() override;
     void onTick(Event& ev);
+    void onRender(Event& ev);
     void onLeaveGame(Event& ev);
 
 private:
-    void reset();
-    void writeLog(char sign, std::string const& name);
+    struct Alert {
+        std::string name;
+        float distance = 0.f;
+    };
 
-    ValueType notifyJoin = BoolValue(true);
-    ValueType notifyLeave = BoolValue(true);
-    ValueType ignoreSelf = BoolValue(true);
-    ValueType log = BoolValue(true);
+    void resetLocked();
 
-    std::set<std::string> knownPlayers;
-    SDK::Level* watchedLevel = nullptr;
-    bool seeded = false;
+    ValueType range = FloatValue(32.f);
+    ValueType alertTime = FloatValue(3.f);
+
+    // Ticks arrive on the game thread while onRender runs on the render thread,
+    // so all of the state below is read and written under this mutex.
+    std::mutex stateMutex;
+    // Operators in range this tick, nearest first.
+    std::vector<Alert> nearby;
+    // Last drawn line, kept while the title fades out after they leave. Built in
+    // the tick so the render thread does not convert names per frame, and empty
+    // when there is nothing to draw.
+    std::wstring title;
+    std::chrono::steady_clock::time_point shownSince {};
+    std::chrono::steady_clock::time_point shownUntil {};
 };

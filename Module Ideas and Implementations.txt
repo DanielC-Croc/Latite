@@ -310,14 +310,24 @@ CHEAT
                     (which wrote %TEMP%\latite_itemstack_dump.txt
                     and printed [PacketDump] chat lines) is deleted.
 
-  PlayerNotifier    Join and leave announcements and log.            NEEDS CHECK
-                    New 2026-11-29. Compares Level::getPlayerList
-                    once a tick, seeds silently on level change.
-                    Joins/leaves/ignore-self toggles plus a Log to
-                    file toggle that appends to
-                    Latite/PlayerLogs/players-YYYY-MM-DD.txt. Chat
-                    now uses the queued path, not display(). Not
-                    tested in game yet.
+  PlayerNotifier    Title alert when an operator is nearby.           NEEDS CHECK
+                    New 2026-11-29, redesigned 2026-12-01 (user
+                    request): instead of announcing joins and leaves
+                    it draws a /title-styled line, "An operator is
+                    nearby: <name>", in the upper fifth of the
+                    screen while a player with permission level > 0
+                    is within Range (8-128 blocks, default 32). The
+                    nearest operators are listed, up to three and
+                    then "+N"; the title fades in over 0.25 s, stays
+                    while they are in range and fades out over the
+                    last 0.5 s of Alert time (1-10 s, default 3)
+                    after they leave. Same dimension only, never the
+                    local player, and hidden while a menu holds the
+                    cursor. Join/leave chat lines, the Log to file
+                    setting and Latite/PlayerLogs writes are gone.
+                    Operator detection uses Actor::getCommand
+                    PermissionLevel() > 0 and still needs a check
+                    next to a real operator. Not checked in game.
 
 
 MODULE SYSTEMS
@@ -508,9 +518,11 @@ GAME
                        is written to the actor so the plate fits it.
                        Pass 140 fixed {hp}/{maxhp} through the same
                        attribute-map stride correction.
-  Player notifier      Notify when chosen players join or leave.      NEEDS CHECK
-                       Built 2026-11-29 as PlayerNotifier; announces
-                       every player, with no chosen-player list.
+  Player notifier      Title alert when an operator is nearby.       NEEDS CHECK
+                       Built 2026-11-29 as PlayerNotifier; redesigned
+                       2026-12-01 from join/leave chat into an
+                       "An operator is nearby: <name>" title. No
+                       chosen-player list.
   Zeqa utilities       Zeqa-specific helpers.                        IDEA
 
 VISUAL
@@ -526,6 +538,11 @@ VISUAL
   Item physics         Dropped items fall and tumble.                  IDEA
   Item scaler          Scale held/dropped/UI items.                   IDEA
   Particle multiplier  Scale particle counts.                         IDEA
+                       Blocked: the SDK has no particle spawn
+                       signature and no particle-engine class, so a
+                       limiter cannot be written safely yet. Pass 153
+                       removed the client's own per-hook event cost
+                       instead.
   Shader loader        Load external shader packs.                    IDEA
   Smooth pearl         Smooth camera on a pearl teleport.             IDEA
   Swing animation      Custom swing animation.                        IDEA

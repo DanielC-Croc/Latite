@@ -29,11 +29,15 @@ public:
 
         {
             std::shared_lock lock { mutex };
-            for (auto const& registration : listeners) {
-                if (registration.hash == EventType::hash) {
-                    snapshot.push_back(registration);
-                }
+            auto bucket = listenersByHash.find(EventType::hash);
+            // Most events, including the ones dispatched per draw call, have no
+            // listener at all. Returning here keeps those dispatches down to one
+            // hash lookup instead of a scan of every listener in the client.
+            if (bucket == listenersByHash.end()) {
+                return false;
             }
+
+            snapshot = bucket->second;
         }
 
         for (auto const& registration : snapshot) {
@@ -103,9 +107,18 @@ public:
 
             state = std::move(stateIt->second);
             listenerStates.erase(stateIt);
-            std::erase_if(listeners, [&](Registration const& registration) {
-                return registration.state == state;
-            });
+
+            for (auto it = listenersByHash.begin(); it != listenersByHash.end();) {
+                auto& bucket = it->second;
+                std::erase_if(bucket, [&](Registration const& registration) {
+                    return registration.state == state;
+                });
+                if (bucket.empty()) {
+                    it = listenersByHash.erase(it);
+                } else {
+                    ++it;
+                }
+            }
         }
 
         std::lock_guard invocationLock { state->invocationMutex };
@@ -127,7 +140,6 @@ private:
     };
 
     struct Registration {
-        uint32_t hash;
         EventListener callback;
         std::shared_ptr<ListenerState> state;
     };
@@ -143,13 +155,14 @@ private:
             stateIt->second = std::make_shared<ListenerState>(callback.listener);
         }
 
-        listeners.push_back({ hash, callback, stateIt->second });
-        std::stable_sort(listeners.begin(), listeners.end(), [](Registration const& left, Registration const& right) {
+        auto& bucket = listenersByHash[hash];
+        bucket.push_back({ callback, stateIt->second });
+        std::stable_sort(bucket.begin(), bucket.end(), [](Registration const& left, Registration const& right) {
             return left.callback.priority > right.callback.priority;
         });
     }
 
     std::shared_mutex mutex;
-    std::vector<Registration> listeners;
+    std::unordered_map<uint32_t, std::vector<Registration>> listenersByHash;
     std::unordered_map<Listener*, std::shared_ptr<ListenerState>> listenerStates;
 };
