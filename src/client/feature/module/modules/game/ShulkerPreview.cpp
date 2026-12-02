@@ -313,13 +313,13 @@ std::vector<std::string> iconCandidates(std::string name) {
         { "polished_andesite", "textures/blocks/stone_andesite_smooth" },
         { "crafting_table", "textures/blocks/crafting_table_front" },
         { "enchanting_table", "textures/blocks/enchanting_table_top" },
-        { "oak_door", "textures/blocks/door_wood" },
-        { "spruce_door", "textures/blocks/door_spruce" },
-        { "birch_door", "textures/blocks/door_birch" },
-        { "jungle_door", "textures/blocks/door_jungle" },
-        { "acacia_door", "textures/blocks/door_acacia" },
-        { "dark_oak_door", "textures/blocks/door_dark_oak" },
-        { "iron_door", "textures/blocks/door_iron" },
+        { "oak_door", "textures/items/door_wood" },
+        { "spruce_door", "textures/items/door_spruce" },
+        { "birch_door", "textures/items/door_birch" },
+        { "jungle_door", "textures/items/door_jungle" },
+        { "acacia_door", "textures/items/door_acacia" },
+        { "dark_oak_door", "textures/items/door_dark_oak" },
+        { "iron_door", "textures/items/door_iron" },
     };
     for (auto const& rename : renames) {
         if (name == rename.id) add(std::string(rename.path));
@@ -391,6 +391,15 @@ std::vector<std::string> iconCandidates(std::string name) {
     // golden_sword -> gold_sword, wooden_axe -> wood_axe.
     if (name.starts_with("golden_")) addBase("gold_" + name.substr(7));
     if (name.starts_with("wooden_")) addBase("wood_" + name.substr(7));
+
+    // Block items often borrow a face of the block model instead of a file
+    // named after the id: furnace is furnace_front_off, chest is chest_front,
+    // torch is torch_on, hopper is hopper_outside. Tried last, once every
+    // direct name has missed.
+    constexpr std::string_view faces[] { "_front_off", "_front",          "_front_on", "_front_horizontal",
+                                         "_top",       "_top_normal",     "_side",     "_side1",
+                                         "_outside",   "_base",           "_on",       "_other_side" };
+    for (auto face : faces) add("textures/blocks/" + name + std::string(face));
 
     return paths;
 }

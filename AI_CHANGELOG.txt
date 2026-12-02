@@ -3665,3 +3665,30 @@ Not verified in game. The debug panel still prints "icons missing: <id>" for
 anything the table does not cover.
 
 AI_CHANGELOG.txt: this entry.
+
+=== Pass 164 - Shulker Preview: door icons and block faces (2026-12-02) ===
+Pass 163's entry said the rename table had each been checked against the pack.
+One family had not: every door row pointed at textures/blocks/door_*, and all
+seven of those are 404. The door files live in textures/items. An audit of Pass
+163 measured this, so that claim was wrong.
+
+Fixed
+    - The seven door rows now use textures/items/door_wood, door_spruce,
+      door_birch, door_jungle, door_acacia, door_dark_oak and door_iron.
+    - Block items that borrow a face of their block model are covered by a face
+      probe tried after every direct name: _front_off, _front, _front_on,
+      _front_horizontal, _top, _top_normal, _side, _side1, _outside, _base,
+      _on, _other_side. That is what lets furnace (furnace_front_off), chest
+      (chest_front), torch (torch_on), melon (melon_top), pumpkin (pumpkin_top),
+      barrel (barrel_top), hopper (hopper_outside), piston (piston_top_normal),
+      anvil (anvil_base), observer (observer_front) and the crafting-station
+      blocks draw at all: 30 of 40 sampled block ids have no plain file.
+
+Checks
+    out/build/run-build.bat: exit 0, Latite.dll 5294592 bytes.
+
+Not verified in game. The paths are data checked against the vanilla pack, not
+against your screen, and the debug panel still lists any id that resolves to
+nothing under "icons missing:".
+
+AI_CHANGELOG.txt: this entry.
