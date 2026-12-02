@@ -3748,6 +3748,8 @@ Changed
           paths, which are guaranteed misses.
         - Dropped the record_* -> music_disc_* rule: textures/items/record_<name>
           exists for most discs, so the rule only added a failed lookup.
+        - Pass 165 listed "white, yellow, light grey" as the light plates; those
+          were examples at that threshold, not the full set.
 
 Checks
     out/build/run-build.bat: exit 0, Latite.dll 5300224 bytes.
