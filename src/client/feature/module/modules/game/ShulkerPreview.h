@@ -41,7 +41,6 @@ private:
     // frame.
     struct IconEntry {
         std::string path;
-        int fileSystem = 0;
         std::chrono::steady_clock::time_point failedAt {};
     };
 
@@ -76,14 +75,13 @@ private:
     int lastTagOffset = -1;
     std::string lastTagProbe;
 
-    // The overlay ignores a controller it has not seen render recently, so a
-    // closed screen cannot leave a dangling pointer behind.
-    std::chrono::steady_clock::time_point controllerSeenAt {};
     std::string lastScreenName;
     std::vector<std::wstring> debugLines;
     std::chrono::steady_clock::time_point debugAt {};
 
     std::map<std::string, IconEntry> iconCache;
+    // Ids that had no texture this frame, so the debug panel can name them.
+    std::vector<std::string> missingIcons;
 
     ValueType showCounts = BoolValue(true);
     ValueType showDebug = BoolValue(false);

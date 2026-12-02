@@ -4,13 +4,13 @@
 #include "client/event/Eventing.h"
 #include "client/event/events/RenderLayerEvent.h"
 #include "client/event/events/RenderOverlayEvent.h"
-#include "client/screen/ScreenManager.h"
 #include "mc/common/client/game/ClientInstance.h"
 #include "mc/common/client/gui/GuiData.h"
 #include "mc/common/client/gui/ScreenView.h"
 #include "mc/common/client/gui/controls/UIControl.h"
 #include "mc/common/client/renderer/TexturePtr.h"
 #include "mc/common/client/renderer/screen/MinecraftUIRenderContext.h"
+#include "mc/common/client/renderer/screen/ScreenContext.h"
 #include "mc/common/client/gui/controls/VisualTree.h"
 #include "mc/common/nbt/CompoundTagVariant.h"
 #include "mc/common/world/Item.h"
@@ -275,14 +275,26 @@ std::string shortItemName(std::string name) {
 }
 
 // Texture paths an item icon can live at. Bedrock keeps item icons in
-// textures/items and block items in textures/blocks, while a few coloured
-// families put the colour in the middle of the file name instead of the end.
+// textures/items and block items in textures/blocks, but many files kept their
+// pre-1.13 name: golden_apple is apple_golden, cooked_beef is beef_cooked,
+// oak_planks is planks_oak, wool is wool_colored_silver. Those renames are
+// covered by trying the swapped word order and the old material prefixes, so a
+// missing icon shows the short item name instead of the wrong picture.
 std::vector<std::string> iconCandidates(std::string name) {
     if (name.starts_with("minecraft:")) name.erase(0, 10);
 
     std::vector<std::string> paths;
     auto add = [&paths](std::string path) {
         if (std::find(paths.begin(), paths.end(), path) == paths.end()) paths.push_back(std::move(path));
+    };
+    auto addBase = [&add](std::string const& base) {
+        if (base.empty()) return;
+        add("textures/items/" + base);
+        add("textures/blocks/" + base);
+    };
+    auto swapWords = [](std::string const& base, std::size_t split) {
+        if (split == std::string::npos || split + 1 >= base.size()) return std::string {};
+        return base.substr(split + 1) + "_" + base.substr(0, split);
     };
 
     constexpr std::string_view colors[] { "white", "orange",  "magenta",    "light_blue", "yellow", "lime",
@@ -308,13 +320,21 @@ std::vector<std::string> iconCandidates(std::string name) {
         for (auto value : colors) known = known || value == colour;
         if (!known) break;
 
+        // Bedrock kept the old name for this one colour.
+        if (colour == "light_gray") add("textures/blocks/" + std::string(family.prefix) + "silver");
         add("textures/blocks/" + std::string(family.prefix) + colour);
         break;
     }
     if (name == "terracotta") add("textures/blocks/hardened_clay");
 
-    add("textures/items/" + name);
-    add("textures/blocks/" + name);
+    addBase(name);
+    addBase(swapWords(name, name.find('_')));
+    addBase(swapWords(name, name.rfind('_')));
+
+    // golden_sword -> gold_sword, wooden_axe -> wood_axe.
+    if (name.starts_with("golden_")) addBase("gold_" + name.substr(7));
+    if (name.starts_with("wooden_")) addBase("wood_" + name.substr(7));
+
     return paths;
 }
 
@@ -731,8 +751,8 @@ void ShulkerPreview::onDisable() {
     debugLines.clear();
     lastNbtLength = 0;
     lastNbt.clear();
-    controllerSeenAt = {};
     iconCache.clear();
+    missingIcons.clear();
     debugAt = {};
 }
 
@@ -1041,48 +1061,38 @@ std::vector<ShulkerPreview::ContentItem> ShulkerPreview::readContents(SDK::ItemS
     return items;
 }
 
-// Resolves the texture for an item id. Bedrock keeps item icons in two places:
-// standalone item textures and block textures for block items. A few coloured
-// families also move the colour into the middle of the file name, so those are
-// tried first.
+// Resolves the texture for an item id and remembers the path that worked. A
+// miss is retried after a few seconds so a texture that loads late still
+// appears, and it is reported once so the debug panel can name it.
 bool ShulkerPreview::iconTexture(SDK::MinecraftUIRenderContext& ctx, std::string const& name,
                                  SDK::TexturePtr& out) {
     const auto now = std::chrono::steady_clock::now();
-    auto found = iconCache.find(name);
+    IconEntry& entry = iconCache[name];
 
-    if (found != iconCache.end()) {
-        IconEntry& cached = found->second;
-        if (!cached.path.empty()) {
-            ctx.getTexture(&out, SDK::ResourceLocation(cached.path, cached.fileSystem), false);
-            if (out.textureData) return true;
+    if (!entry.path.empty()) {
+        ctx.getTexture(&out, SDK::ResourceLocation(entry.path, 0), false);
+        if (out.textureData) return true;
 
-            // The texture was unloaded (resource pack reload); look again soon.
-            cached.path.clear();
-            cached.failedAt = now;
-            return false;
-        }
-        // Retry a miss now and then, so a texture that loads late still appears
-        // without toggling the module.
-        if (now - cached.failedAt < std::chrono::seconds(5)) return false;
+        // The texture was unloaded (resource pack reload); look again soon.
+        entry.path.clear();
+        entry.failedAt = now;
+        return false;
     }
 
-    IconEntry entry;
-    for (auto const& path : iconCandidates(name)) {
-        // Vanilla textures resolve from the package root, but a resource pack
-        // can put them in the app package instead, so both are tried.
-        for (const int fileSystem : { 0, 1 }) {
-            ctx.getTexture(&out, SDK::ResourceLocation(path, fileSystem), false);
-            if (!out.textureData) continue;
+    const bool tried = entry.failedAt != std::chrono::steady_clock::time_point {};
+    if (tried && now - entry.failedAt < std::chrono::seconds(5)) return false;
 
-            entry.path = path;
-            entry.fileSystem = fileSystem;
-            iconCache[name] = entry;
-            return true;
-        }
+    for (auto const& path : iconCandidates(name)) {
+        ctx.getTexture(&out, SDK::ResourceLocation(path, 0), false);
+        if (!out.textureData) continue;
+
+        entry.path = path;
+        entry.failedAt = {};
+        return true;
     }
 
     entry.failedAt = now;
-    iconCache[name] = entry;
+    missingIcons.push_back(name);
     return false;
 }
 
@@ -1093,6 +1103,11 @@ void ShulkerPreview::drawPreview(SDK::MinecraftUIRenderContext& ctx, std::vector
                                  float panelX, float panelY) {
     MCDrawUtil dc { &ctx, Latite::get().getFont() };
     dc.setImmediate(false);
+
+    // Draw on a clean transform. The container screen leaves its own matrix on
+    // the stack, and the panel must not inherit that translate or scale.
+    auto& matrixStack = dc.scn->matrix->matrixStack;
+    matrixStack.push(glm::mat4 { 1.f });
 
     const float scale = std::clamp(static_cast<float>(std::get<FloatValue>(panelScale)), 0.5f, 3.f);
     const float cell = slotSize * scale;
@@ -1119,10 +1134,8 @@ void ShulkerPreview::drawPreview(SDK::MinecraftUIRenderContext& ctx, std::vector
         dc.drawRoundedRectangle(well, d2d::Color(1.f, 1.f, 1.f, 0.10f), 3.f * scale, 1.f);
     }
 
-    // The plate and slot wells are meshes while the icons below are images and
-    // text, so the mesh batch has to go out first or it covers them.
-    dc.flush(false, true);
-
+    // The plate and well calls above already submitted their meshes; the icons
+    // below are images, so they land on top of the wells rather than under.
     const bool drawCounts = std::get<BoolValue>(showCounts);
     const float inset = 2.f * scale;
 
@@ -1167,6 +1180,7 @@ void ShulkerPreview::drawPreview(SDK::MinecraftUIRenderContext& ctx, std::vector
     }
 
     dc.flush();
+    matrixStack.pop();
 }
 
 void ShulkerPreview::onRenderLayer(Event& evGeneric) {
@@ -1182,17 +1196,21 @@ void ShulkerPreview::onRenderLayer(Event& evGeneric) {
 
     lastController = view->screenController;
     lastScreenName = screenName;
-    controllerSeenAt = std::chrono::steady_clock::now();
     if (!isEnabled()) return;
 
     SDK::MinecraftUIRenderContext* renderCtx = ev.getUIRenderContext();
     if (!renderCtx) return;
+    // MCDrawUtil draws through these; a screen that has not set them up yet
+    // would otherwise be a null dereference on hover.
+    SDK::ScreenContext* screenContext = renderCtx->screenContext;
+    if (!screenContext || !screenContext->tess || !screenContext->matrix) return;
 
     // The panel is drawn here rather than in the D2D overlay because only the
     // game's UI renderer can draw item icons. setupAndRender dispatches after
     // the screen has drawn, so the panel lands on top of the container.
     const bool debug = std::get<BoolValue>(showDebug);
     debugLines.clear();
+    missingIcons.clear();
     debugAt = std::chrono::steady_clock::now();
     if (debug) {
         debugLines.push_back(L"screen: " + util::StrToWStr(lastScreenName));
@@ -1264,6 +1282,24 @@ void ShulkerPreview::onRenderLayer(Event& evGeneric) {
     renderCtx->setFullClippingRectangle();
     drawPreview(*renderCtx, cachedContents, panelX, panelY);
     renderCtx->restoreSavedClippingRectangle();
+
+    if (debug && !missingIcons.empty()) {
+        // Names the ids whose texture could not be found, so a report says which
+        // path to add instead of only "some icons are blank".
+        std::string list;
+        std::vector<std::string> seen;
+        for (auto const& id : missingIcons) {
+            std::string shortId = id;
+            if (shortId.starts_with("minecraft:")) shortId.erase(0, 10);
+            if (std::find(seen.begin(), seen.end(), shortId) != seen.end()) continue;
+            seen.push_back(shortId);
+
+            if (!list.empty()) list += ", ";
+            list += shortId;
+            if (list.size() > 80) break;
+        }
+        debugLines.push_back(L"icons missing: " + util::StrToWStr(list));
+    }
 }
 
 void ShulkerPreview::onRenderOverlay(Event& evGeneric) {

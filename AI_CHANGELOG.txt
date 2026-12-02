@@ -3602,3 +3602,37 @@ paths resolve for this resource pack. If an icon does not appear the slot shows
 the short item name, so the next step would be the texture path, not the NBT.
 
 AI_CHANGELOG.txt: this entry.
+
+=== Pass 162 - Shulker Preview: audit fixes for the icon pass (2026-12-02) ===
+An audit of Pass 161 found two things that could have made the next in-game run
+look unchanged, plus a wrong assumption about texture names.
+
+Fixed
+    - Texture names. Mojang's own item_texture.json confirms Bedrock kept the
+      pre-1.13 file names for many items: the icon key for golden_apple is
+      apple_golden, cooked_beef is beef_cooked, oak_planks is planks_oak and
+      light_gray_wool is wool_colored_silver. Candidate paths now also try the
+      swapped word order and the old material prefixes (golden_sword ->
+      gold_sword, wooden_axe -> wood_axe), and the colour table maps light_gray
+      to silver. An id with no texture still falls back to the short name.
+    - Transform. The panel pushes an identity matrix before drawing and pops it
+      afterwards, the same way HUDEditor draws Minecraft-rendered HUD content,
+      so a matrix left on the stack by the container screen cannot move or
+      rescale the panel.
+    - Null guards on MinecraftUIRenderContext::screenContext and its
+      tessellator/matrix, which MCDrawUtil dereferences.
+    - The debug panel now prints "icons missing: <id>[, ...]", so the next run
+      names the textures that did not resolve instead of reporting "some icons
+      are blank".
+
+Also
+    - Removed D2D-era dead state (controllerSeenAt) and an unused ScreenManager
+      include, plus a mesh flush the fill calls already performed.
+    - Empty candidate paths are skipped when an id has no underscore.
+
+Checks
+    out/build/run-build.bat: exit 0, Latite.dll 5289984 bytes.
+
+Not verified in game.
+
+AI_CHANGELOG.txt: this entry.
