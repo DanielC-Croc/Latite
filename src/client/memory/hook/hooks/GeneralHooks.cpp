@@ -428,13 +428,34 @@ Color* GenericHooks::hkGetFogColor(SDK::Dimension* obj, Color* out, SDK::Actor* 
     return out;
 }
 
+namespace {
+    // A cancelled chat line still has to be returned to the caller, which reads
+    // its string to build the HUD chat item. Returning the last real message (as
+    // this hook used to) made the game draw that line a second time, which is how
+    // a suppressed repeat still appeared on screen. The chat skips messages whose
+    // string is empty, so a cancel now draws nothing.
+    SDK::GuiMessage& cancelledChatMessage() {
+        static SDK::GuiMessage blank {};
+
+        blank.message.clear();
+        blank.ttsMessage.clear();
+        blank.username.clear();
+        blank.fullString.clear();
+        blank.filteredMessage.reset();
+        blank.xuid.clear();
+        blank.hasBeenSeen = true;
+
+        return blank;
+    }
+}
+
 SDK::GuiMessage& GenericHooks::hkAddMessage(void* obj, SDK::GuiMessage& msg) {
     // MessageContext
     std::string& str = msg.message;
 
     ChatMessageEvent ev { str, &msg };
     if (Eventing::get().dispatch(ev)) {
-        return *(SDK::ClientInstance::get()->getGuiData()->messages.end() - 1);
+        return cancelledChatMessage();
     }
 
     return AddMessageHook->oFunc<decltype(&hkAddMessage)>()(obj, msg);

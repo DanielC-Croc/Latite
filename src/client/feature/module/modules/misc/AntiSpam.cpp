@@ -183,16 +183,18 @@ void AntiSpam::onChatMessage(Event& evGeneric) {
     lastSeen = now;
 
     // GuiMessage::message is the string the chat renders (GuiMessage::getString
-    // returns the string at offset 8). The Bedrock HUD copies that string into
-    // its own chat control when a line is added, so an already-drawn control
-    // cannot be rewritten from here; the counter lives on the single history
-    // line, which is what the chat screen rebuilds from when it opens.
+    // returns the string at offset 8). The HUD reads that string once, when it
+    // builds the chat_item for the line (hud_screen.json binds #text from the
+    // chat_text_grid collection with binding_condition "once"), so a line that
+    // is already drawn cannot gain the counter. The counter therefore lives on
+    // the single history line, which the chat screen rebuilds from when it
+    // opens, and the repeat itself is dropped without drawing anything.
     original->message = appendMarker(original->message, repeatCount);
     if (!original->fullString.empty()) {
         original->fullString = appendMarker(original->fullString, repeatCount);
     }
 
-    // Skipping the insert is what keeps the duplicate from becoming a line of
-    // its own; the hook returns the existing tail to the game.
+    // Skipping the insert keeps the duplicate out of the history; the hook
+    // returns an empty message, so the HUD draws no line for it either.
     ev.setCancelled();
 }

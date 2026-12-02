@@ -3314,3 +3314,62 @@ Module Ideas and Implementations.txt
 AI_CHANGELOG.txt: this entry.
 
 Build: not run - documentation only, no source touched.
+
+=== Pass 156 - Anti Spam draws nothing for a repeat, cheat entries last (2026-12-02) ===
+User: after testing, the folded counter only appeared once the chat was closed and
+reopened, while the live chat still showed every repeat as its own line. Asked
+whether the module can update live, and asked for the cheat entries in the wishlist
+to be left for last.
+
+Anti Spam, live chat
+  - Cause: the cancel path in GenericHooks::hkAddMessage returned the last real
+    chat line, and the caller builds the HUD chat item from the reference it gets
+    back, so every suppressed repeat drew the kept line again. That is the seven
+    lines that were on screen. The fault was in the shared hook, so any other
+    module that cancels a chat message drew a second copy of the line before it.
+  - A cancelled line now returns a persistent empty GuiMessage (type 0, every
+    string cleared, hasBeenSeen true). The chat skips messages whose string is
+    empty, so nothing is drawn and no blank line joins the stack.
+  - The reference is a static object, so it stays valid for the caller. This also
+    removes the old messages.end() - 1 read, which was undefined behaviour
+    whenever the first line of a session was cancelled.
+  - Live, the player sees the first line of a run and nothing after it. The kept
+    GuiData::messages line carries the purple (Nx) counter and shows it when the
+    chat screen rebuilds from the history.
+  - The counter cannot be repainted on a drawn line: hud_screen.json binds the
+    chat_text_grid #text with binding_condition "once", so a chat_item reads its
+    text when it is created. Editing GuiMessage::message afterwards changes only
+    the history line.
+  - Deleting the matched line and re-posting the merged text does not get around
+    that: every insert draws a chat_item and there is no handle to remove the item
+    already on screen, so a burst of seven still ends as seven items.
+  - The module comments now say this instead of claiming the HUD folds the run.
+
+Module Ideas and Implementations.txt
+  - A leading ! marks the 79 entries that need a server to cheat on rather than a
+    local effect; they are left for last, per the user. The column layout is
+    untouched: ! takes one indent space, so names still start in column 3 and
+    every tag still ends at column 95.
+  - Marked: all 24 Combat entries; 11 player/inventory (Anti AFK, Auto Armor,
+    Auto Eat, Auto Fish, Auto Tool, Chest Aura, Chest Stealer, Inventory Move,
+    NBT Editor, Shulker Nesting, Trade Unlocker); 12 world (Air Place, Auto
+    Torch, Baritone, Base Finder, Block Reach, Instant Break, Logout Spots,
+    Nuker, Scaffold, Schematic Printer, Tree Feller, Vein Miner); 26 movement;
+    5 visual (Chest ESP, Hole ESP, Tracers, True Sight, X-Ray); Antibot.
+  - Unmarked: HUD and chat, the informational finders (Biome, Cave, Structure),
+    navigation (Path Finder, breadcrumbs, Waypoints), Freecam, the non-ESP
+    visuals and the client tools.
+  - Header priority line now reads: port queue first, then the unmarked entries,
+    then the ! cheats. The AntiSpam note was rewritten for the new live
+    behaviour. 142 entries, 129 IDEA and 13 MERGED, unchanged.
+
+Checks
+  - Register: 1036 lines, 1035 CRLF, 0 bare LF, max line 95, 142 entries all with
+    the tag at column 95, 79 ! markers, no tabs or trailing spaces.
+  - AI_CHANGELOG.txt stays LF only.
+
+Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 5267456 bytes
+(Dec 2). Not verified in game: the HUD behaviour above is from the hud_screen.json
+binding and the chat handler's empty-string skip, not from a live session.
+
+AI_CHANGELOG.txt: this entry.
