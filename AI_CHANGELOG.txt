@@ -3636,3 +3636,32 @@ Checks
 Not verified in game.
 
 AI_CHANGELOG.txt: this entry.
+
+=== Pass 163 - Shulker Preview: the icon table the vanilla pack uses (2026-12-02) ===
+An audit of Pass 162 compiled iconCandidates into a probe and requested every
+candidate from Mojang's bedrock-samples resource pack. Block items were still
+404: oak_stairs, oak_slab, oak_fence, oak_door, crafting_table, enchanting_table,
+stone_bricks, polished_granite, dark_oak_planks and the other wood planks have
+no file named after their id.
+
+Changed
+    - Added a rename table for the ids that differ, each checked against the
+      pack: stone_bricks -> stonebrick (with mossy/cracked/chiseled), granite,
+      diorite and andesite -> stone_*, polished_* -> stone_*_smooth,
+      crafting_table -> crafting_table_front, enchanting_table ->
+      enchanting_table_top, *_door -> door_* (oak is door_wood), and
+      enchanted_golden_apple -> apple_golden.
+    - Wooden stairs, slabs, fences, gates and planks now resolve to their plank
+      texture (oak_stairs -> planks_oak, dark_oak_planks -> planks_big_oak), and
+      every dark_oak_* id also tries the old *_big_oak name.
+    - The word swap now only applies to ids with a single underscore. It used to
+      produce junk for light_gray_wool and white_shulker_box, costing lookups on
+      every miss and risking a failed-load log each time.
+
+Checks
+    out/build/run-build.bat: exit 0, Latite.dll 5294080 bytes.
+
+Not verified in game. The debug panel still prints "icons missing: <id>" for
+anything the table does not cover.
+
+AI_CHANGELOG.txt: this entry.

@@ -277,9 +277,10 @@ std::string shortItemName(std::string name) {
 // Texture paths an item icon can live at. Bedrock keeps item icons in
 // textures/items and block items in textures/blocks, but many files kept their
 // pre-1.13 name: golden_apple is apple_golden, cooked_beef is beef_cooked,
-// oak_planks is planks_oak, wool is wool_colored_silver. Those renames are
-// covered by trying the swapped word order and the old material prefixes, so a
-// missing icon shows the short item name instead of the wrong picture.
+// oak_planks is planks_oak, stone_bricks is stonebrick, and wooden stairs and
+// slabs are drawn with their planks. The rename table below holds the ones that
+// were checked against the vanilla pack; anything still missing shows the short
+// item name instead of a wrong picture.
 std::vector<std::string> iconCandidates(std::string name) {
     if (name.starts_with("minecraft:")) name.erase(0, 10);
 
@@ -292,10 +293,61 @@ std::vector<std::string> iconCandidates(std::string name) {
         add("textures/items/" + base);
         add("textures/blocks/" + base);
     };
-    auto swapWords = [](std::string const& base, std::size_t split) {
-        if (split == std::string::npos || split + 1 >= base.size()) return std::string {};
-        return base.substr(split + 1) + "_" + base.substr(0, split);
+
+    // Ids whose icon file is named differently in the vanilla pack.
+    struct Rename {
+        std::string_view id;
+        std::string_view path;
     };
+    constexpr Rename renames[] {
+        { "enchanted_golden_apple", "textures/items/apple_golden" },
+        { "stone_bricks", "textures/blocks/stonebrick" },
+        { "mossy_stone_bricks", "textures/blocks/stonebrick_mossy" },
+        { "cracked_stone_bricks", "textures/blocks/stonebrick_cracked" },
+        { "chiseled_stone_bricks", "textures/blocks/stonebrick_carved" },
+        { "granite", "textures/blocks/stone_granite" },
+        { "polished_granite", "textures/blocks/stone_granite_smooth" },
+        { "diorite", "textures/blocks/stone_diorite" },
+        { "polished_diorite", "textures/blocks/stone_diorite_smooth" },
+        { "andesite", "textures/blocks/stone_andesite" },
+        { "polished_andesite", "textures/blocks/stone_andesite_smooth" },
+        { "crafting_table", "textures/blocks/crafting_table_front" },
+        { "enchanting_table", "textures/blocks/enchanting_table_top" },
+        { "oak_door", "textures/blocks/door_wood" },
+        { "spruce_door", "textures/blocks/door_spruce" },
+        { "birch_door", "textures/blocks/door_birch" },
+        { "jungle_door", "textures/blocks/door_jungle" },
+        { "acacia_door", "textures/blocks/door_acacia" },
+        { "dark_oak_door", "textures/blocks/door_dark_oak" },
+        { "iron_door", "textures/blocks/door_iron" },
+    };
+    for (auto const& rename : renames) {
+        if (name == rename.id) add(std::string(rename.path));
+    }
+
+    // Wooden stairs, slabs, fences, gates and planks use the plank texture, and
+    // dark oak kept its old "big oak" file names.
+    struct Wood {
+        std::string_view id;
+        std::string_view planks;
+    };
+    constexpr Wood woods[] {
+        { "oak", "planks_oak" },       { "spruce", "planks_spruce" }, { "birch", "planks_birch" },
+        { "jungle", "planks_jungle" }, { "acacia", "planks_acacia" }, { "dark_oak", "planks_big_oak" },
+        { "crimson", "crimson_planks" }, { "warped", "warped_planks" },
+    };
+    for (auto const& wood : woods) {
+        if (!name.starts_with(wood.id)) continue;
+
+        const std::string_view shape = std::string_view(name).substr(wood.id.size());
+        if (shape != "_stairs" && shape != "_slab" && shape != "_fence" && shape != "_fence_gate" &&
+            shape != "_planks") {
+            continue;
+        }
+        add("textures/blocks/" + std::string(wood.planks));
+        break;
+    }
+    if (name.starts_with("dark_oak_")) addBase(std::string(name.substr(9)) + "_big_oak");
 
     constexpr std::string_view colors[] { "white", "orange",  "magenta",    "light_blue", "yellow", "lime",
                                           "pink",  "gray",    "light_gray", "cyan",       "purple", "blue",
@@ -328,8 +380,13 @@ std::vector<std::string> iconCandidates(std::string name) {
     if (name == "terracotta") add("textures/blocks/hardened_clay");
 
     addBase(name);
-    addBase(swapWords(name, name.find('_')));
-    addBase(swapWords(name, name.rfind('_')));
+    // Swapping the two words knows golden_apple -> apple_golden and oak_planks ->
+    // planks_oak, but only for a single split: cooked_beef works, while
+    // light_gray_wool would turn into nonsense.
+    const std::size_t split = name.find('_');
+    if (split != std::string::npos && name.find('_', split + 1) == std::string::npos) {
+        addBase(name.substr(split + 1) + "_" + name.substr(0, split));
+    }
 
     // golden_sword -> gold_sword, wooden_axe -> wood_axe.
     if (name.starts_with("golden_")) addBase("gold_" + name.substr(7));
