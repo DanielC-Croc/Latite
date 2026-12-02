@@ -3557,3 +3557,48 @@ SEH-wrapped (readItemsRaw is). A node freed by another thread between a check
 and the read could still fault. The module is parked in Development.
 
 AI_CHANGELOG.txt: this entry.
+
+=== Pass 161 - Shulker Preview: real item icons and a resizable panel (2026-12-02) ===
+User: "IT SEMI-WORKED. It showed the right amount of items at the right slots."
+The remaining problems were cosmetic: no item icons, and a panel far too small.
+
+Cause
+    The panel was drawn through D2DUtil on RenderOverlayEvent. That path can
+    draw rectangles and text but it cannot draw item icons: the only way to get
+    an item texture out of the game is MinecraftUIRenderContext::getTexture,
+    which lives on the game's UI renderer, not on the D2D device context. The
+    "icons" the slots had were three-letter name labels, so every slot looked
+    blank at an 18 pixel cell.
+
+Changed
+    src/client/feature/module/modules/game/ShulkerPreview.*
+        - The panel now draws in RenderLayerEvent, for the container screen that
+          owns the hovered slot, through MCDrawUtil. setupAndRender dispatches
+          after the screen has drawn, so the panel lands on top of the
+          container instead of under it.
+        - Icons are real textures. Each id is resolved once and cached:
+          textures/items/<id>, then textures/blocks/<id>, plus the coloured
+          families whose file name moves the colour into the middle
+          (wool and carpet -> wool_colored_<c>, concrete -> concrete_<c>,
+          terracotta -> hardened_clay_stained_<c>, stained glass -> glass_<c>,
+          shulker boxes -> shulker_top_<c>, dye -> dye_powder_<c>).
+          Both the user and app file systems are tried. A miss is cached for
+          five seconds so a texture that loads late can still appear, and a
+          slot without a texture keeps the short name label instead of being
+          blank.
+        - Size setting (0.75-3.0, default 1.5) scales slots, text, counts and
+          the panel; a background toggle and background opacity were added.
+        - The clipping rectangle is saved, set to full and restored, so the
+          container's own scissor cannot cut the panel off.
+        - markNotWorking() removed: the module reads the items correctly now,
+          so it is filed under Testing instead of Not Working.
+
+Checks
+    out/build/run-build.bat: exit 0, Latite.dll 5,286,912 bytes.
+
+Not verified in game. Two things are still unproven: that the panel draws at
+the cursor in the container layer at the right size, and that these texture
+paths resolve for this resource pack. If an icon does not appear the slot shows
+the short item name, so the next step would be the texture path, not the NBT.
+
+AI_CHANGELOG.txt: this entry.

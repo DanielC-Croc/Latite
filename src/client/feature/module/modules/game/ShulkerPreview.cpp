@@ -9,6 +9,8 @@
 #include "mc/common/client/gui/GuiData.h"
 #include "mc/common/client/gui/ScreenView.h"
 #include "mc/common/client/gui/controls/UIControl.h"
+#include "mc/common/client/renderer/TexturePtr.h"
+#include "mc/common/client/renderer/screen/MinecraftUIRenderContext.h"
 #include "mc/common/client/gui/controls/VisualTree.h"
 #include "mc/common/nbt/CompoundTagVariant.h"
 #include "mc/common/world/Item.h"
@@ -270,6 +272,50 @@ std::string shortItemName(std::string name) {
         if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
     }
     return out;
+}
+
+// Texture paths an item icon can live at. Bedrock keeps item icons in
+// textures/items and block items in textures/blocks, while a few coloured
+// families put the colour in the middle of the file name instead of the end.
+std::vector<std::string> iconCandidates(std::string name) {
+    if (name.starts_with("minecraft:")) name.erase(0, 10);
+
+    std::vector<std::string> paths;
+    auto add = [&paths](std::string path) {
+        if (std::find(paths.begin(), paths.end(), path) == paths.end()) paths.push_back(std::move(path));
+    };
+
+    constexpr std::string_view colors[] { "white", "orange",  "magenta",    "light_blue", "yellow", "lime",
+                                          "pink",  "gray",    "light_gray", "cyan",       "purple", "blue",
+                                          "brown", "green",   "red",        "black" };
+    struct Family {
+        std::string_view suffix;
+        std::string_view prefix;
+    };
+    constexpr Family families[] {
+        { "_stained_glass_pane", "glass_pane_top_" }, { "_stained_glass", "glass_" },
+        { "_concrete_powder", "concrete_powder_" },   { "_concrete", "concrete_" },
+        { "_terracotta", "hardened_clay_stained_" },  { "_shulker_box", "shulker_top_" },
+        { "_dye", "dye_powder_" },                    { "_carpet", "wool_colored_" },
+        { "_wool", "wool_colored_" },
+    };
+
+    for (auto const& family : families) {
+        if (!name.ends_with(family.suffix)) continue;
+
+        const std::string colour = name.substr(0, name.size() - family.suffix.size());
+        bool known = false;
+        for (auto value : colors) known = known || value == colour;
+        if (!known) break;
+
+        add("textures/blocks/" + std::string(family.prefix) + colour);
+        break;
+    }
+    if (name == "terracotta") add("textures/blocks/hardened_clay");
+
+    add("textures/items/" + name);
+    add("textures/blocks/" + name);
+    return paths;
 }
 
 void drawDebugPanel(std::vector<std::wstring> const& lines) {
@@ -654,10 +700,18 @@ ShulkerPreview::ShulkerPreview()
     : Module("shulkerpreview", L"Shulker Preview", L"Shows the contents of the hovered shulker box.",
              Module::DEVELOPMENT) {
     instance = this;
-    markNotWorking();
     Eventing::get().listen<RenderLayerEvent, &ShulkerPreview::onRenderLayer>(this, 5, true);
     Eventing::get().listen<RenderOverlayEvent, &ShulkerPreview::onRenderOverlay>(this, 5, true);
+    addSliderSetting("scale", L"Size", L"How large the preview panel is drawn.", panelScale, FloatValue(0.75f),
+                     FloatValue(3.f), FloatValue(0.25f));
     addSetting("counts", L"Show stack counts", L"Draw the item count in each occupied slot.", showCounts);
+    addSetting("background", L"Background", L"Draw a plate behind the slots.", background);
+
+    Setting::Condition backgroundCondition("background");
+    backgroundCondition.hideWhenUnmet = false;
+
+    addSliderSetting("bgOpacity", L"Background opacity", L"How solid the plate is.", bgOpacity, FloatValue(0.f),
+                     FloatValue(1.f), FloatValue(0.05f), backgroundCondition);
     addSetting("debug", L"Debug info",
                L"Draw the hover lookup stages on screen, for troubleshooting a missing preview.", showDebug);
 }
@@ -678,6 +732,8 @@ void ShulkerPreview::onDisable() {
     lastNbtLength = 0;
     lastNbt.clear();
     controllerSeenAt = {};
+    iconCache.clear();
+    debugAt = {};
 }
 
 std::size_t ShulkerPreview::findHoveredRecord(void* controller) {
@@ -985,62 +1041,135 @@ std::vector<ShulkerPreview::ContentItem> ShulkerPreview::readContents(SDK::ItemS
     return items;
 }
 
-void ShulkerPreview::drawPreview(Event& evGeneric, std::vector<ContentItem> const& items, float panelX,
-                                 float panelY) {
-    auto& ev = reinterpret_cast<RenderOverlayEvent&>(evGeneric);
-    if (!ev.getDeviceContext()) return;
+// Resolves the texture for an item id. Bedrock keeps item icons in two places:
+// standalone item textures and block textures for block items. A few coloured
+// families also move the colour into the middle of the file name, so those are
+// tried first.
+bool ShulkerPreview::iconTexture(SDK::MinecraftUIRenderContext& ctx, std::string const& name,
+                                 SDK::TexturePtr& out) {
+    const auto now = std::chrono::steady_clock::now();
+    auto found = iconCache.find(name);
 
-    D2DUtil dc;
+    if (found != iconCache.end()) {
+        IconEntry& cached = found->second;
+        if (!cached.path.empty()) {
+            ctx.getTexture(&out, SDK::ResourceLocation(cached.path, cached.fileSystem), false);
+            if (out.textureData) return true;
 
-    const d2d::Rect panel { panelX, panelY, panelX + panelWidth, panelY + panelHeight };
-    dc.fillRoundedRectangle(panel, d2d::Color(0.07f, 0.07f, 0.08f, 0.94f), 5.f);
-    dc.drawRoundedRectangle(panel, d2d::Color(0.32f, 0.32f, 0.35f, 1.f), 5.f, 1.f);
-
-    for (int slot = 0; slot < slotCount; ++slot) {
-        const int column = slot % columns;
-        const int row = slot / columns;
-        const float x = panelX + panelPad + static_cast<float>(column) * slotStride;
-        const float y = panelY + panelPad + static_cast<float>(row) * slotStride;
-        const d2d::Rect cell { x, y, x + slotSize, y + slotSize };
-        dc.fillRoundedRectangle(cell, d2d::Color(1.f, 1.f, 1.f, 0.05f), 3.f);
-        dc.drawRoundedRectangle(cell, d2d::Color(1.f, 1.f, 1.f, 0.10f), 3.f, 1.f);
+            // The texture was unloaded (resource pack reload); look again soon.
+            cached.path.clear();
+            cached.failedAt = now;
+            return false;
+        }
+        // Retry a miss now and then, so a texture that loads late still appears
+        // without toggling the module.
+        if (now - cached.failedAt < std::chrono::seconds(5)) return false;
     }
 
-    const bool drawCounts = std::get<BoolValue>(showCounts);
-    for (auto const& item : items) {
-        const int column = item.slot % columns;
-        const int row = item.slot / columns;
-        const float x = panelX + panelPad + static_cast<float>(column) * slotStride;
-        const float y = panelY + panelPad + static_cast<float>(row) * slotStride;
+    IconEntry entry;
+    for (auto const& path : iconCandidates(name)) {
+        // Vanilla textures resolve from the package root, but a resource pack
+        // can put them in the app package instead, so both are tried.
+        for (const int fileSystem : { 0, 1 }) {
+            ctx.getTexture(&out, SDK::ResourceLocation(path, fileSystem), false);
+            if (!out.textureData) continue;
 
-        const std::string name = shortItemName(item.name);
-        const std::wstring label(name.begin(), name.end());
-        if (!label.empty()) {
-            dc.drawText({ x, y, x + slotSize, y + slotSize }, label, d2d::Color(0.92f, 0.92f, 0.92f, 1.f),
-                        Renderer::FontSelection::PrimaryRegular, 8.f, DWRITE_TEXT_ALIGNMENT_CENTER,
-                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+            entry.path = path;
+            entry.fileSystem = fileSystem;
+            iconCache[name] = entry;
+            return true;
+        }
+    }
+
+    entry.failedAt = now;
+    iconCache[name] = entry;
+    return false;
+}
+
+// Drawn through the game's UI renderer because only that path can draw item
+// icons. Coordinates are pixels, like the D2D overlay and ClientInstance's
+// cursor: MCDrawUtil converts them to the game's GUI units internally.
+void ShulkerPreview::drawPreview(SDK::MinecraftUIRenderContext& ctx, std::vector<ContentItem> const& items,
+                                 float panelX, float panelY) {
+    MCDrawUtil dc { &ctx, Latite::get().getFont() };
+    dc.setImmediate(false);
+
+    const float scale = std::clamp(static_cast<float>(std::get<FloatValue>(panelScale)), 0.5f, 3.f);
+    const float cell = slotSize * scale;
+    const float stride = slotStride * scale;
+    const float pad = panelPad * scale;
+    const float width = panelWidth * scale;
+    const float height = panelHeight * scale;
+    const float radius = 5.f * scale;
+
+    const d2d::Rect panel { panelX, panelY, panelX + width, panelY + height };
+
+    if (std::get<BoolValue>(background)) {
+        d2d::Color fill(0.07f, 0.07f, 0.08f, 1.f);
+        fill.a *= std::clamp(static_cast<float>(std::get<FloatValue>(bgOpacity)), 0.f, 1.f);
+        dc.fillRoundedRectangle(panel, fill, radius);
+    }
+    dc.drawRoundedRectangle(panel, d2d::Color(0.32f, 0.32f, 0.35f, 1.f), radius, 1.f);
+
+    for (int slot = 0; slot < slotCount; ++slot) {
+        const float x = panelX + pad + static_cast<float>(slot % columns) * stride;
+        const float y = panelY + pad + static_cast<float>(slot / columns) * stride;
+        const d2d::Rect well { x, y, x + cell, y + cell };
+        dc.fillRoundedRectangle(well, d2d::Color(1.f, 1.f, 1.f, 0.05f), 3.f * scale);
+        dc.drawRoundedRectangle(well, d2d::Color(1.f, 1.f, 1.f, 0.10f), 3.f * scale, 1.f);
+    }
+
+    // The plate and slot wells are meshes while the icons below are images and
+    // text, so the mesh batch has to go out first or it covers them.
+    dc.flush(false, true);
+
+    const bool drawCounts = std::get<BoolValue>(showCounts);
+    const float inset = 2.f * scale;
+
+    for (auto const& item : items) {
+        const float x = panelX + pad + static_cast<float>(item.slot % columns) * stride;
+        const float y = panelY + pad + static_cast<float>(item.slot / columns) * stride;
+
+        SDK::TexturePtr texture {};
+        const bool hasIcon = !item.name.empty() && iconTexture(ctx, item.name, texture) && texture.textureData;
+        if (hasIcon) {
+            dc.drawImage(texture, { x + inset, y + inset }, { cell - inset * 2.f, cell - inset * 2.f },
+                         d2d::Colors::WHITE);
+        } else {
+            // No texture for this id: keep the slot readable with the short
+            // name instead of leaving it blank.
+            const std::string shortName = shortItemName(item.name);
+            const std::wstring label(shortName.begin(), shortName.end());
+            if (!label.empty()) {
+                dc.drawText({ x, y, x + cell, y + cell }, label, d2d::Color(0.92f, 0.92f, 0.92f, 1.f),
+                            Renderer::FontSelection::PrimaryRegular, 8.f * scale, DWRITE_TEXT_ALIGNMENT_CENTER,
+                            DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+            }
         }
 
         if (drawCounts && item.count > 1) {
             const std::wstring text = std::to_wstring(item.count);
-            dc.drawText({ x, y + slotSize * 0.45f, x + slotSize - 1.f, y + slotSize - 1.f }, text,
-                        d2d::Color(1.f, 1.f, 1.f, 1.f), Renderer::FontSelection::PrimaryRegular, 9.f,
-                        DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_FAR, false);
+            const d2d::Rect countRect { x, y + cell * 0.45f, x + cell - scale, y + cell - scale };
+            // Shadow first, so the count stays readable over bright icons.
+            dc.drawText({ countRect.left + 1.f, countRect.top + 1.f, countRect.right + 1.f, countRect.bottom + 1.f },
+                        text, d2d::Color(0.f, 0.f, 0.f, 0.85f), Renderer::FontSelection::PrimaryRegular,
+                        9.f * scale, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_FAR, false);
+            dc.drawText(countRect, text, d2d::Color(1.f, 1.f, 1.f, 1.f), Renderer::FontSelection::PrimaryRegular,
+                        9.f * scale, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_FAR, false);
         }
     }
 
     if (items.empty()) {
-        dc.drawText({ panelX + panelPad, panelY + panelPad, panelX + panelWidth - panelPad,
-                      panelY + panelHeight - panelPad },
+        dc.drawText({ panelX + pad, panelY + pad, panelX + width - pad, panelY + height - pad },
                     L"Empty (" + cachedEmptyReason + L")", d2d::Color(0.75f, 0.75f, 0.75f, 1.f),
-                    Renderer::FontSelection::PrimaryRegular, 9.f, DWRITE_TEXT_ALIGNMENT_CENTER,
+                    Renderer::FontSelection::PrimaryRegular, 9.f * scale, DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
     }
+
+    dc.flush();
 }
 
 void ShulkerPreview::onRenderLayer(Event& evGeneric) {
-    if (!isEnabled()) return;
-
     auto& ev = reinterpret_cast<RenderLayerEvent&>(evGeneric);
     SDK::ScreenView* view = ev.getScreenView();
     if (!view || !view->visualTree || !view->visualTree->rootControl) return;
@@ -1054,43 +1183,32 @@ void ShulkerPreview::onRenderLayer(Event& evGeneric) {
     lastController = view->screenController;
     lastScreenName = screenName;
     controllerSeenAt = std::chrono::steady_clock::now();
-}
-
-void ShulkerPreview::onRenderOverlay(Event& evGeneric) {
-    debugLines.clear();
     if (!isEnabled()) return;
-    if (Latite::get().getScreenManager().getActiveScreen().has_value()) return;
 
-    SDK::ClientInstance* client = SDK::ClientInstance::get();
-    if (!client || !client->minecraftGame || client->minecraftGame->isCursorGrabbed()) return;
+    SDK::MinecraftUIRenderContext* renderCtx = ev.getUIRenderContext();
+    if (!renderCtx) return;
 
-    SDK::GuiData* guiData = client->getGuiData();
-    if (!guiData) return;
-
+    // The panel is drawn here rather than in the D2D overlay because only the
+    // game's UI renderer can draw item icons. setupAndRender dispatches after
+    // the screen has drawn, so the panel lands on top of the container.
     const bool debug = std::get<BoolValue>(showDebug);
-    const auto now = std::chrono::steady_clock::now();
-    const bool containerOpen =
-        lastController && now - controllerSeenAt <= std::chrono::milliseconds(150);
-
+    debugLines.clear();
+    debugAt = std::chrono::steady_clock::now();
     if (debug) {
         debugLines.push_back(L"screen: " + util::StrToWStr(lastScreenName));
-        debugLines.push_back(containerOpen ? L"controller: live" : L"controller: stale/none");
-    }
-
-    if (!containerOpen) {
-        if (debug) drawDebugPanel(debugLines);
-        return;
+        debugLines.push_back(L"controller: live");
     }
 
     SDK::ItemStackBase* stack = hoveredSlotStackSafe();
     if (!hasItem(stack) || !isShulker(stack)) {
         if (debug) {
             if (hasItem(stack)) debugLines.push_back(L"not a shulker box");
-            drawDebugPanel(debugLines);
+            else debugLines.push_back(L"slot: no item under the cursor");
         }
         return;
     }
 
+    const auto now = std::chrono::steady_clock::now();
     if (stack != cachedStack || now - cachedAt > std::chrono::milliseconds(200)) {
         cachedAt = now;
         cachedStack = stack;
@@ -1119,18 +1237,43 @@ void ShulkerPreview::onRenderOverlay(Event& evGeneric) {
         if (cachedContents.empty()) debugLines.push_back(L"reason: " + cachedEmptyReason);
     }
 
+    SDK::ClientInstance* client = SDK::ClientInstance::get();
+    if (!client) return;
+    SDK::GuiData* guiData = client->getGuiData();
+    if (!guiData) return;
+
     const Vec2 mouse = client->cursorPos;
     const Vec2 screen = guiData->screenSize;
     if (screen.x <= 1.f || screen.y <= 1.f) return;
 
-    float panelX = mouse.x + 16.f;
-    float panelY = mouse.y + 16.f;
-    if (panelX + panelWidth > screen.x - 4.f) panelX = mouse.x - panelWidth - 16.f;
-    if (panelY + panelHeight > screen.y - 4.f) panelY = mouse.y - panelHeight - 16.f;
-    panelX = std::clamp(panelX, 4.f, (std::max)(4.f, screen.x - panelWidth - 4.f));
-    panelY = std::clamp(panelY, 4.f, (std::max)(4.f, screen.y - panelHeight - 4.f));
+    const float scale = std::clamp(static_cast<float>(std::get<FloatValue>(panelScale)), 0.5f, 3.f);
+    const float width = panelWidth * scale;
+    const float height = panelHeight * scale;
 
-    drawPreview(evGeneric, cachedContents, panelX, panelY);
+    constexpr float gap = 16.f;
+    float panelX = mouse.x + gap;
+    float panelY = mouse.y + gap;
+    if (panelX + width > screen.x - 4.f) panelX = mouse.x - width - gap;
+    if (panelY + height > screen.y - 4.f) panelY = mouse.y - height - gap;
+    panelX = std::clamp(panelX, 4.f, (std::max)(4.f, screen.x - width - 4.f));
+    panelY = std::clamp(panelY, 4.f, (std::max)(4.f, screen.y - height - 4.f));
 
-    if (debug) drawDebugPanel(debugLines);
+    // The container's own clipping rectangle must not cut the panel off, and
+    // whatever it left set has to be restored for the layers after it.
+    renderCtx->saveCurrentClippingRectangle();
+    renderCtx->setFullClippingRectangle();
+    drawPreview(*renderCtx, cachedContents, panelX, panelY);
+    renderCtx->restoreSavedClippingRectangle();
+}
+
+void ShulkerPreview::onRenderOverlay(Event& evGeneric) {
+    (void)evGeneric;
+
+    // The panel itself lives in the container's render layer; only the
+    // troubleshooting text stays here, on top of the finished frame.
+    if (!isEnabled() || !std::get<BoolValue>(showDebug)) return;
+    if (debugLines.empty()) return;
+    if (std::chrono::steady_clock::now() - debugAt > std::chrono::milliseconds(250)) return;
+
+    drawDebugPanel(debugLines);
 }

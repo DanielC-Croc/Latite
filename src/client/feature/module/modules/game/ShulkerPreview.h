@@ -3,12 +3,15 @@
 #include "util/LMath.h"
 #include <chrono>
 #include <cstddef>
+#include <map>
 #include <string>
 #include <vector>
 
 namespace SDK {
     class ItemStackBase;
+    class MinecraftUIRenderContext;
     class ScreenView;
+    class TexturePtr;
 }
 
 // Shows the contents of the shulker box under the cursor as a 9x3 grid.
@@ -33,6 +36,15 @@ private:
         int count = 1;
     };
 
+    // One resolved icon path per item id. A miss is remembered with its time so
+    // a texture that is still loading can be retried without reloading it every
+    // frame.
+    struct IconEntry {
+        std::string path;
+        int fileSystem = 0;
+        std::chrono::steady_clock::time_point failedAt {};
+    };
+
     void onRenderLayer(Event& ev);
     void onRenderOverlay(Event& ev);
 
@@ -45,7 +57,9 @@ private:
     bool readContentsStructurally(SDK::ItemStackBase* stack, std::vector<ContentItem>& items, int& usedOffset,
                                   std::string& probe);
     std::vector<ContentItem> readContents(SDK::ItemStackBase* stack, std::wstring& emptyReason);
-    void drawPreview(Event& ev, std::vector<ContentItem> const& items, float panelX, float panelY);
+    bool iconTexture(SDK::MinecraftUIRenderContext& ctx, std::string const& name, SDK::TexturePtr& out);
+    void drawPreview(SDK::MinecraftUIRenderContext& ctx, std::vector<ContentItem> const& items, float panelX,
+                     float panelY);
 
     void* lastController = nullptr;
     void* offsetController = nullptr;
@@ -67,7 +81,13 @@ private:
     std::chrono::steady_clock::time_point controllerSeenAt {};
     std::string lastScreenName;
     std::vector<std::wstring> debugLines;
+    std::chrono::steady_clock::time_point debugAt {};
+
+    std::map<std::string, IconEntry> iconCache;
 
     ValueType showCounts = BoolValue(true);
     ValueType showDebug = BoolValue(false);
+    ValueType panelScale = FloatValue(1.5f);
+    ValueType background = BoolValue(true);
+    ValueType bgOpacity = FloatValue(0.9f);
 };
