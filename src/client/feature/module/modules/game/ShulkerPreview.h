@@ -42,6 +42,8 @@ private:
     SDK::ItemStackBase* hoveredSlotStack();
     SDK::ItemStackBase* hoveredSlotStackSafe();
     bool isShulker(SDK::ItemStackBase* stack) const;
+    bool readContentsStructurally(SDK::ItemStackBase* stack, std::vector<ContentItem>& items, int& usedOffset,
+                                  std::string& probe);
     std::vector<ContentItem> readContents(SDK::ItemStackBase* stack, std::wstring& emptyReason);
     void drawPreview(Event& ev, std::vector<ContentItem> const& items, float panelX, float panelY);
 

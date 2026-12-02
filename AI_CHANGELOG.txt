@@ -3418,3 +3418,65 @@ Module Ideas and Implementations.txt: hitboxes, Health Indicator and ESP notes
 updated with the guards and the 2026-12-02 test result.
 
 AI_CHANGELOG.txt: this entry.
+
+=== Pass 158 - NBT tag family ported (layout only), Shulker Preview reads Items structurally (2026-12-02) ===
+Ported the NBT tag family from LeviLamina's 1.26.60 SDK headers as layout
+declarations only: nothing calls the game, and no LeviLamina symbol is linked.
+
+Why
+    Latite's Tag listed ten virtuals; the game's class has eleven. The missing
+    one was print(BasicPrintStream&), which left copy/hash one slot low, so any
+    call at or after that slot ran a different function. That is the same family
+    of fault that made Shulker Preview crash in Pass 109. Separately, CompoundTag
+    was a six-line empty class, so nothing could read a tag's children.
+
+New headers (src/mc/common/nbt)
+    Tag.h        rewritten: eleven slots in the game's order, Tag::Type
+                 (End..IntArray) and a static_assert that it is one pointer.
+                 The bodies are placeholders; only the slot index is used.
+    EndTag, ByteTag, ShortTag, IntTag, Int64Tag, FloatTag, DoubleTag,
+    ByteArrayTag, StringTag, IntArrayTag, ListTag, CompoundTag, UniqueTagPtr,
+    CompoundTagVariant
+                 layout views of the game's classes, every size pinned by a
+                 static_assert (Tag 0x8, ListTag 0x28, StringTag 0x28,
+                 IntArrayTag 0x20, CompoundTagVariant 0x30).
+    CompoundTag now exposes tags(), the game's own std::map at +0x08, so find()
+    and size() are ordinary std::map calls over live memory: no virtual call and
+    no signature. It holds the map by reference rather than owning one, so
+    sizeof(CompoundTag) is 8 here and is deliberately not the game's size.
+
+Measured, not assumed (scratch probe, MSVC 14.52.37025, /std:c++latest)
+    CompoundTagVariant: variant at +0x00, index at +0x28, size 0x30.
+    Index values equal Tag::Type: String 8, List 9, Compound 10, Int 3.
+    get_if<ListTag> resolves on a synthetic object; a compound without "Items"
+    reads back nothing.
+
+Shulker Preview
+    readContents tries a structural read first (readContentsStructurally ->
+    readItemsRaw): mUserData at 0x10, 0x18 or 0x20, validated by compoundHasKey,
+    then CompoundTag::tags() -> "Items" -> ListTag -> each child's Name/Count/Slot.
+    Count and Slot are accepted as byte, short or int. Nothing on that path calls
+    a virtual, so a miss falls through to the existing SNBT text read instead of
+    crashing. The raw walk lives in a __try because MSVC cannot unwind a function
+    that owns objects with destructors. A list whose element type is not Compound
+    is rejected before iterating, the map view is const-only, and CompoundTag's
+    constructor is deleted, so a ported view cannot be built or mutated by
+    accident. Both "Items" and "items" are accepted, matching the text path, and
+    compoundHasKey stays the validator before any std::map call. Every miss now
+    carries a reason into the probe line (map without Items, Items is not a list,
+    element type N vs Compound, empty list, fault), so one run says why the
+    structural read declined instead of printing a bare map summary.
+
+Checks
+    out/build/run-build.bat (cmake --build) exit 0, Latite.dll 5274112 bytes.
+    No new warnings from the touched files.
+    Offline probe (not the game) built a CompoundTag holding an Items list of
+    two compounds and read back slot/count/name correctly; a compound without
+    Items read back zero.
+
+Not verified in game. The port proves the layout arithmetic and the read path on
+synthetic memory; it does not prove 1.26.65 keeps mUserData at 0x10 or uses the
+same map layout. The panel's debug overlay reports which offset matched and the
+probe string, which is the first thing to read when testing.
+
+AI_CHANGELOG.txt: this entry.

@@ -10,6 +10,7 @@
 #include "mc/common/client/gui/ScreenView.h"
 #include "mc/common/client/gui/controls/UIControl.h"
 #include "mc/common/client/gui/controls/VisualTree.h"
+#include "mc/common/nbt/CompoundTagVariant.h"
 #include "mc/common/world/Item.h"
 #include "mc/common/world/ItemStack.h"
 #include "mc/common/world/ItemStackBase.h"
@@ -329,14 +330,17 @@ int findTagIdSlot(void* tag) {
     return -1;
 }
 
-bool readStdString(char* p, std::string& out) {
+bool readStdString(char const* p, std::string& out) {
     if (IsBadReadPtr(p, 0x20)) return false;
 
-    const std::size_t size = *reinterpret_cast<std::size_t*>(p + 0x10);
-    const std::size_t capacity = *reinterpret_cast<std::size_t*>(p + 0x18);
+    std::size_t size = 0;
+    std::size_t capacity = 0;
+    std::memcpy(&size, p + 0x10, sizeof(size));
+    std::memcpy(&capacity, p + 0x18, sizeof(capacity));
     if (size == 0 || size > 64 || capacity < size) return false;
 
-    const char* data = *reinterpret_cast<const char**>(p);
+    char const* data = nullptr;
+    std::memcpy(&data, p, sizeof(data));
     if (!data || IsBadReadPtr(data, size)) return false;
 
     for (std::size_t i = 0; i < size; ++i) {
@@ -421,6 +425,105 @@ std::string describeTagAt(void* tag) {
         }
     }
     return "not a map";
+}
+
+// Why a structural read produced nothing. The next in-game test has to be able
+// to tell these apart, otherwise the probe line is as opaque as it was before.
+enum class ItemsFailure : int {
+    None = 0,
+    NoKey,
+    NotAList,
+    WrongElementType,
+    EmptyList,
+    Fault,
+};
+
+std::string describeItemsFailure(int failure, int detail) {
+    switch (static_cast<ItemsFailure>(failure)) {
+    case ItemsFailure::NoKey: return "no Items key";
+    case ItemsFailure::NotAList: return "Items is not a list";
+    case ItemsFailure::EmptyList: return "empty list";
+    case ItemsFailure::Fault: return "fault while walking";
+    case ItemsFailure::WrongElementType:
+        return "element type " + std::to_string(detail) + ", expected Compound (10)";
+    default: return "unknown";
+    }
+}
+
+// One entry of a shulker's Items list, flattened to plain data so the reader can
+// sit inside a __try block (MSVC cannot unwind a function that owns objects with
+// destructors).
+struct RawTagItem {
+    void const* name = nullptr; // the std::string inside a StringTag
+    int count = 1;
+    int slot = 0;
+};
+
+// Walks CompoundTag::mTags -> "Items" -> ListTag -> each child CompoundTag and
+// reads Name/Count/Slot. Every step is a plain read of the game's own
+// std::map/std::vector layout using the ported NBT headers, so no virtual
+// function is called and nothing can enter a foreign function. The map is
+// validated by compoundHasKey() before this runs; the __try is only a backstop
+// for a stale pointer deep in the tree.
+bool readItemsRaw(void* tagPtr, RawTagItem* out, int maxItems, int& outCount, int& failure, int& detail) {
+    outCount = 0;
+    failure = static_cast<int>(ItemsFailure::NoKey);
+    detail = 0;
+    __try {
+        auto const& tags = static_cast<SDK::CompoundTag const*>(tagPtr)->tags();
+        auto listIt = tags.find("Items");
+        if (listIt == tags.end()) listIt = tags.find("items");
+        if (listIt == tags.end()) return false;
+
+        auto const* list = std::get_if<SDK::ListTag>(&listIt->second.mTagStorage);
+        if (!list) {
+            failure = static_cast<int>(ItemsFailure::NotAList);
+            return false;
+        }
+
+        failure = static_cast<int>(ItemsFailure::EmptyList);
+        // A list of anything other than compounds cannot hold item entries; the
+        // element type is the field right after the vector, so this is free.
+        if (list->listType() != SDK::Tag::Type::Compound) {
+            failure = static_cast<int>(ItemsFailure::WrongElementType);
+            detail = static_cast<int>(list->listType());
+            return false;
+        }
+
+        int count = 0;
+        for (auto const& child : *list) {
+            if (count >= maxItems) break;
+
+            auto const* compound = static_cast<SDK::CompoundTag const*>(child.get());
+            if (!compound) continue;
+
+            RawTagItem item {};
+            item.slot = count;
+
+            auto const& childTags = compound->tags();
+            if (auto nameIt = childTags.find("Name"); nameIt != childTags.end()) {
+                if (auto const* text = std::get_if<SDK::StringTag>(&nameIt->second.mTagStorage)) {
+                    item.name = static_cast<std::string const*>(text);
+                }
+            }
+            if (auto countIt = childTags.find("Count"); countIt != childTags.end()) {
+                countIt->second.asInt(item.count);
+            }
+            if (auto slotIt = childTags.find("Slot"); slotIt != childTags.end()) {
+                slotIt->second.asInt(item.slot);
+            }
+
+            out[count++] = item;
+        }
+
+        outCount = count;
+        if (count > 0) failure = static_cast<int>(ItemsFailure::None);
+        return count > 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        outCount = 0;
+        failure = static_cast<int>(ItemsFailure::Fault);
+        return false;
+    }
 }
 
 struct TagRead {
@@ -672,6 +775,67 @@ bool ShulkerPreview::isShulker(SDK::ItemStackBase* stack) const {
     return false;
 }
 
+// Reads the Items list out of mUserData with the ported NBT headers: the map and
+// the list are ordinary std::map/std::vector objects in game memory, so this is
+// pure data access. An empty result means "not found here", never a crash.
+bool ShulkerPreview::readContentsStructurally(SDK::ItemStackBase* stack, std::vector<ContentItem>& items,
+                                              int& usedOffset, std::string& probe) {
+    usedOffset = -1;
+    if (!stack || IsBadReadPtr(stack, 0x28)) return false;
+
+    auto* base = reinterpret_cast<char*>(stack);
+    constexpr int offsets[] {0x10, 0x18, 0x20};
+
+    for (const int offset : offsets) {
+        if (IsBadReadPtr(base + offset, sizeof(void*))) continue;
+
+        void* tag = *reinterpret_cast<void**>(base + offset);
+        std::string const shape = describeTagAt(tag);
+        if (!probe.empty()) probe += " | ";
+        probe += std::to_string(offset) + ": " + shape;
+
+        // compoundHasKey is the validation that the pointer really is a map, so it
+        // has to run before std::map::find touches anything. Either key spelling
+        // is accepted here, matching the text path below.
+        if (!tag || (!compoundHasKey(tag, "Items") && !compoundHasKey(tag, "items"))) {
+            if (shape.rfind("map '", 0) == 0) probe += " [map without Items]";
+            continue;
+        }
+
+        std::array<RawTagItem, slotCount> raw {};
+        int count = 0;
+        int failure = 0;
+        int detail = 0;
+        if (!readItemsRaw(tag, raw.data(), slotCount, count, failure, detail)) {
+            probe += " [";
+            probe += describeItemsFailure(failure, detail);
+            probe += "]";
+            continue;
+        }
+
+        std::vector<ContentItem> parsed;
+        parsed.reserve(static_cast<std::size_t>(count));
+        for (int i = 0; i < count; ++i) {
+            ContentItem entry;
+            if (raw[i].name) readStdString(static_cast<char const*>(raw[i].name), entry.name);
+            if (entry.name.empty()) continue;
+
+            entry.count = raw[i].count > 0 ? raw[i].count : 1;
+            entry.slot = raw[i].slot;
+            if (entry.slot < 0 || entry.slot >= slotCount) entry.slot = static_cast<int>(parsed.size());
+            parsed.push_back(std::move(entry));
+        }
+
+        if (!parsed.empty()) {
+            items = std::move(parsed);
+            usedOffset = offset;
+            return true;
+        }
+    }
+
+    return false;
+}
+
 std::vector<ShulkerPreview::ContentItem> ShulkerPreview::readContents(SDK::ItemStackBase* stack,
                                                                       std::wstring& emptyReason) {
     std::vector<ContentItem> items;
@@ -681,11 +845,30 @@ std::vector<ShulkerPreview::ContentItem> ShulkerPreview::readContents(SDK::ItemS
 
     if (!hasItem(stack)) return items;
 
+    // 1. Structural read through the ported NBT headers. No virtual call is made,
+    // so the worst case is "found nothing" and the text path below still runs.
+    int structuralOffset = -1;
+    std::string structuralProbe;
+    if (readContentsStructurally(stack, items, structuralOffset, structuralProbe)) {
+        lastTagProbe = structuralProbe;
+        lastTagOffset = structuralOffset;
+        lastTagIdSlot = -1;
+        lastTagStringSlot = -1;
+        // The text field is not used on this path; say so instead of leaving the
+        // overlay reporting "nbt: 0 bytes" for a successful read.
+        lastNbt = "(structural read: " + std::to_string(items.size()) + " items)";
+        lastNbtLength = lastNbt.size();
+        emptyReason.clear();
+        return items;
+    }
+
+    // 2. Fall back to the SNBT text read, which is the only path that can report
+    // what the item actually holds when the map walk finds nothing.
     const TagRead tag = readItemTag(stack);
     lastTagIdSlot = tag.idSlot;
     lastTagStringSlot = tag.stringSlot;
     lastTagOffset = tag.offset;
-    lastTagProbe = tag.probe;
+    lastTagProbe = structuralProbe.empty() ? tag.probe : structuralProbe;
     const std::string& nbt = tag.text;
     lastNbtLength = nbt.size();
     lastNbt = nbt;
