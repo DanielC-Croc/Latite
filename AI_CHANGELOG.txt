@@ -3373,3 +3373,48 @@ Build: out/build/run-build.bat (cmake --build) exit 0; Latite.dll 5267456 bytes
 binding and the chat handler's empty-string skip, not from a live session.
 
 AI_CHANGELOG.txt: this entry.
+
+=== Pass 157 - ESP leave crash: stop reading a world that is going away (2026-12-02) ===
+User: ESP works, but leaving the world crashed the game.
+
+What ESP actually runs
+  - ESP draws nothing itself: it turns Hitboxes and Health Indicator on and
+    passes them an EspOverride. So the leave happens inside those two modules,
+    and ESP simply made them both run constantly.
+
+Most likely faults, both fixed
+  - Hitboxes walked Level::getRuntimeActorList() from RenderLevelEvent with no
+    teardown guard. Level::startLeaveGame destroys actors, and rendering still
+    runs for the transition frames, so the loop could read an actor or a level
+    that had already been freed. Health Indicator already had an IsBadReadPtr
+    check on each actor; Hitboxes had none.
+  - Health Indicator draws through WorldToScreen::convert, which divided by
+    clipCoords.w and only rejected w < 0.1f. A NaN w (stale or uninitialized
+    camera matrices, which is the state while a world unloads) fails that
+    comparison, so NaN reached D2D as bar geometry. ESP turns this module on by
+    default through Show health, which is why the crash arrived with ESP.
+
+Changed
+  - Hitboxes and Health Indicator listen to LeaveGameEvent and TickEvent: a
+    worldGone flag is set when the level starts leaving and cleared by the next
+    level tick (ticks only run while a world is up). Both bail out of their
+    render path while it is set, so nothing touches the actor list, the local
+    player or the level between the leave and the next world.
+  - Hitboxes now skips a null local player, and checks every actor with
+    IsBadReadPtr(actor, sizeof(SDK::Actor)) before reading its components.
+  - WorldToScreen::convert rejects a non-finite w, non-finite NDC and non-finite
+    screen coordinates, so no caller can draw geometry built from a dead matrix.
+    This also covers TntTimer, ItemCounter, Nametags and the scripting API.
+
+Checks
+  - out/build/run-build.bat (cmake --build) exit 0, Latite.dll 5267968 bytes.
+
+Not verified in game: the exact faulting frame was not captured (no dump and no
+reproduction here). The guard removes the mechanism rather than a confirmed
+instruction. If it still crashes, the faulting module and offset from the
+Windows crash entry (or Event Viewer -> Application Error) would name the frame.
+
+Module Ideas and Implementations.txt: hitboxes, Health Indicator and ESP notes
+updated with the guards and the 2026-12-02 test result.
+
+AI_CHANGELOG.txt: this entry.

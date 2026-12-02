@@ -17,8 +17,14 @@ public:
 
 private:
     void onRenderOverlay(Event& ev);
+    void onLeaveGame(Event& ev);
+    void onTick(Event& ev);
 
     EspOverride esp;
+
+    // Set by Level::startLeaveGame and cleared by the next level tick, so a
+    // teardown frame cannot walk an actor list that is already gone.
+    bool worldGone = false;
 
     ValueType range = FloatValue(48.f);
     ValueType onlyPlayers = BoolValue(false);

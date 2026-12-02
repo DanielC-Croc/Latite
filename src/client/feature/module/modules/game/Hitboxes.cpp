@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "Hitboxes.h"
+#include "client/event/events/LeaveGameEvent.h"
 #include "client/event/events/RenderLevelEvent.h"
+#include "client/event/events/TickEvent.h"
 #include "mc/common/client/game/ClientInstance.h"
 #include "mc/common/client/player/LocalPlayer.h"
 #include "mc/common/client/renderer/GameRenderer.h"
@@ -196,13 +198,27 @@ Hitboxes::Hitboxes()
     addSetting("items", L"Items", L"Whether or not to draw boxes for item entities.", items);
 
     listen<RenderLevelEvent>(static_cast<EventListenerFunc>(&Hitboxes::onRenderLevel));
+    listen<LeaveGameEvent>(static_cast<EventListenerFunc>(&Hitboxes::onLeaveGame));
+    listen<TickEvent>(static_cast<EventListenerFunc>(&Hitboxes::onTick));
 }
 
 void Hitboxes::setEspOverride(EspOverride const& value) {
     esp = value;
 }
 
+void Hitboxes::onLeaveGame(Event&) {
+    worldGone = true;
+}
+
+void Hitboxes::onTick(Event&) {
+    // Ticks only run while a level is up, so the first one after leaving means
+    // a new world is ready and the lists can be read again.
+    worldGone = false;
+}
+
 void Hitboxes::onRenderLevel(Event& evGeneric) {
+    if (worldGone) return;
+
     auto& ev = reinterpret_cast<RenderLevelEvent&>(evGeneric);
 
     SDK::LevelRenderer* levelRenderer = ev.getLevelRenderer();
@@ -219,6 +235,10 @@ void Hitboxes::onRenderLevel(Event& evGeneric) {
     if (!renderPlayer) return;
 
     SDK::LocalPlayer* self = client->getLocalPlayer();
+    // Without a local player there is no live world to draw in; this is also
+    // the state the client is in while a world is being unloaded.
+    if (!self) return;
+
     const bool includeItems = std::get<BoolValue>(items);
     // ESP's own Only players replaces this module's setting while it is on.
     const bool playersOnly = esp.active ? esp.playersOnly : std::get<BoolValue>(onlyPlayers).value;
@@ -233,6 +253,10 @@ void Hitboxes::onRenderLevel(Event& evGeneric) {
     std::vector<BoxEntry> entries;
     for (SDK::Actor* actor : level->getRuntimeActorList()) {
         if (!actor || actor == self) continue;
+
+        // The list can still hold an actor the game has already freed while the
+        // world is closing, so this is checked before anything is read from it.
+        if (IsBadReadPtr(actor, sizeof(SDK::Actor))) continue;
 
         // Both components are dereferenced unguarded by Actor::getPos() and
         // getBoundingBox(), so an actor without them has to be skipped.

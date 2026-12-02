@@ -172,6 +172,10 @@ GAME
                     line and Items.                                  WORKING
                     Hit indicator colours the crosshair target via
                     HitResult::hitPos; confirmed in game.
+                    2026-12-02: draws nothing between LeaveGameEvent
+                    and the next level tick, and IsBadReadPtr-checks
+                    every actor, after leaving a world with ESP on
+                    crashed the game.
 
   HealthIndicator   Health bar above entities, with Only players.   WORKING
                     New 2026-11-30 (user idea). Draws a compact
@@ -187,6 +191,10 @@ GAME
                     was removed because it hid every bar.
                     Confirmed by the user in game (2026-12-01);
                     moved to Game.
+                    2026-12-02: also silent from LeaveGameEvent to the
+                    next tick, and WorldToScreen now refuses non-finite
+                    coordinates, which a stale camera matrix produced
+                    while the world unloaded.
 
   Nametags          Extra configurable info on player nametags.      WORKING
                     New 2026-11-30 (user idea). Writes the format
@@ -223,7 +231,16 @@ CHEAT
                     again, clearing both overrides first. A sync on
                     the tick after enabling stops config load order
                     from disabling Hitboxes behind it; after that the
-                    modules stay user-controlled. Not checked in game.
+                    modules stay user-controlled.
+                    Tested 2026-12-02: boxes and bars work, but leaving
+                    the world crashed the game. Hitboxes had no teardown
+                    guard, so a frame during Level::startLeaveGame walked
+                    an actor list that was halfway destroyed; the health
+                    bars could also draw NaN geometry from the stale
+                    camera matrix. Both modules now stop at
+                    LeaveGameEvent until the next level tick, actors are
+                    IsBadReadPtr-checked, and WorldToScreen drops
+                    non-finite coordinates. Needs a retest on leaving.
   LowFire           Shrink the first-person fire overlay.     ★ **NOT WORKING**
                     New 2026-11-30 (user idea). Fire height slider
                     0-15, matching the 16 subpacks of the user's

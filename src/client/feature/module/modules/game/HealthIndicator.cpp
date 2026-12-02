@@ -4,7 +4,9 @@
 #include "util/DrawContext.h"
 #include "util/WorldToScreen.h"
 #include "client/event/Eventing.h"
+#include "client/event/events/LeaveGameEvent.h"
 #include "client/event/events/RenderOverlayEvent.h"
+#include "client/event/events/TickEvent.h"
 #include "mc/common/client/game/ClientInstance.h"
 #include "mc/common/world/Minecraft.h"
 #include "mc/common/world/actor/Actor.h"
@@ -31,6 +33,8 @@ HealthIndicator::HealthIndicator()
     : Module("healthindicator", L"Health Indicator", L"Shows entity health above their heads.",
              Module::GAME) {
     Eventing::get().listen<RenderOverlayEvent, &HealthIndicator::onRenderOverlay>(this, 4, true);
+    listen<LeaveGameEvent>(static_cast<EventListenerFunc>(&HealthIndicator::onLeaveGame));
+    listen<TickEvent>(static_cast<EventListenerFunc>(&HealthIndicator::onTick));
 
     addSliderSetting("range", L"Range", L"How far away health is shown.", range, FloatValue(4.f),
                      FloatValue(96.f), FloatValue(1.f));
@@ -47,8 +51,17 @@ void HealthIndicator::setEspOverride(EspOverride const& value) {
     esp = value;
 }
 
+void HealthIndicator::onLeaveGame(Event&) {
+    worldGone = true;
+}
+
+void HealthIndicator::onTick(Event&) {
+    worldGone = false;
+}
+
 void HealthIndicator::onRenderOverlay(Event& evGeneric) {
     if (!isEnabled()) return;
+    if (worldGone) return;
 
     auto& ev = reinterpret_cast<RenderOverlayEvent&>(evGeneric);
     if (!ev.getDeviceContext()) return;

@@ -16,8 +16,15 @@ public:
 
 private:
     void onRenderLevel(Event& ev);
+    void onLeaveGame(Event& ev);
+    void onTick(Event& ev);
 
     EspOverride esp;
+
+    // Set by Level::startLeaveGame and cleared by the next level tick: while it
+    // is set the world is mid-teardown, so the actor list and the local player
+    // may already be freed and must not be touched.
+    bool worldGone = false;
 
     ValueType boxColor = ColorValue(1.f, 1.f, 1.f, 1.f);
     ValueType onlyPlayers = BoolValue(false);

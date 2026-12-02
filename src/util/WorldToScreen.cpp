@@ -2,6 +2,7 @@
 #include "WorldToScreen.h"
 #include "mc/common/client/game/ClientInstance.h"
 #include "mc/common/client/gui/GuiData.h"
+#include <cmath>
 #include <glm/glm.hpp>
 
 namespace WorldToScreen {
@@ -30,17 +31,27 @@ namespace WorldToScreen {
 
         glm::mat4x4 mvp = projMatrix * viewMatrix;
         glm::vec4 clipCoords = mvp * glm::vec4(pos.x, pos.y, pos.z, 1.0f);
-        if (clipCoords.w < 0.1f) {
+        // A comparison against NaN is always false, so a garbage matrix (the
+        // state the renderer is in while a world is unloaded or the device is
+        // reinitialized) used to pass this test and hand NaN coordinates to
+        // whatever draws the result. D2D geometry built from those is invalid.
+        if (!std::isfinite(clipCoords.w) || clipCoords.w < 0.1f) {
             return std::nullopt;
         }
 
         glm::vec2 ndc;
         ndc.x = clipCoords.x / clipCoords.w;
         ndc.y = clipCoords.y / clipCoords.w;
+        if (!std::isfinite(ndc.x) || !std::isfinite(ndc.y)) {
+            return std::nullopt;
+        }
 
         Vec2 screenPos;
         screenPos.x = (ndc.x + 1.0f) * 0.5f * screenSize.x;
         screenPos.y = (1.0f - ndc.y) * 0.5f * screenSize.y;
+        if (!std::isfinite(screenPos.x) || !std::isfinite(screenPos.y)) {
+            return std::nullopt;
+        }
 
         return Vec2(screenPos.x, screenPos.y);
     }
