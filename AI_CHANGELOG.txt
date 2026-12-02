@@ -3755,3 +3755,20 @@ Checks
     out/build/run-build.bat: exit 0, Latite.dll 5300224 bytes.
 
 Not verified in game.
+
+=== Pass 167 - Shulker Preview ships: confirmed in game, moved out of Testing (2026-12-02) ===
+The user ran it in game and reported that the preview works, so the module is
+finished rather than parked.
+
+Changed
+    src/client/feature/module/modules/game/ShulkerPreview.cpp
+        - Category Module::DEVELOPMENT -> Module::GAME, so it now sits under
+          Modules -> Game instead of Modules -> Testing. No other module moved.
+    Module Ideas and Implementations.txt
+        - ShulkerPreview: "NOT WORKING" -> "WORKING", confirmed in game on
+          2026-12-02, with its current settings and its remaining limit
+          (player inventory only) recorded. CRLF line endings kept.
+
+Checks
+    out/build/run-build.bat: exit 0, Latite.dll 5300224 bytes.
+    In game: confirmed working by the user before the move (reported this turn).

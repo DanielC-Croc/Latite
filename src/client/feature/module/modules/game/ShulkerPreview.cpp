@@ -839,7 +839,7 @@ bool validSlotRecord(char* p) {
 
 ShulkerPreview::ShulkerPreview()
     : Module("shulkerpreview", L"Shulker Preview", L"Shows the contents of the hovered shulker box.",
-             Module::DEVELOPMENT) {
+             Module::GAME) {
     instance = this;
     Eventing::get().listen<RenderLayerEvent, &ShulkerPreview::onRenderLayer>(this, 5, true);
     Eventing::get().listen<RenderOverlayEvent, &ShulkerPreview::onRenderOverlay>(this, 5, true);

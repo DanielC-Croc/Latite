@@ -318,14 +318,15 @@ CHEAT
                     Parked like Arrow Cycler; the ClickGUI shows the
                     yellow * NOT WORKING badge next to its name.
 
-  ShulkerPreview    Contents of the hovered shulker box.         ★ **NOT WORKING**
-                    Unvaulted 2026-11-29; does not work in game.
-                    Parked like Arrow Cycler; the ClickGUI shows the
-                    yellow * NOT WORKING badge next to its name.
-                    Debug info setting shows
-                    each hover stage (controller, record, slot, item,
-                    NBT) for troubleshooting. Player inventory only;
-                    chests and other containers are not resolved.
+  ShulkerPreview    Contents of the hovered shulker box.         ★ **WORKING**
+                    Confirmed in game 2026-12-02, so it moved out
+                    of Modules -> Testing into Modules -> Game.
+                    The panel takes the colour of the hovered
+                    shulker box and the text flips to dark ink on
+                    a light plate. Size, Offset X, Offset Y, stack
+                    counts and a Background toggle are settings.
+                    Player inventory only; chests and other
+                    containers are not resolved yet.
 
   ArrowCycler       Cycles the arrow stacks in your inventory.   ★ **NOT WORKING**
                     New 2026-11-29 (user idea): the module key (V)
