@@ -3692,3 +3692,35 @@ against your screen, and the debug panel still lists any id that resolves to
 nothing under "icons missing:".
 
 AI_CHANGELOG.txt: this entry.
+
+=== Pass 165 - Shulker Preview: box-coloured plate, cursor offset, more icons (2026-12-02) ===
+Requested after the first working in-game run: match the plate to the shulker's
+colour, allow lining the panel up with the tooltip, and fix the textures that
+still did not show (books and dragon's breath).
+
+Changed
+    src/client/feature/module/modules/game/ShulkerPreview.*
+        - The panel takes the colour of the hovered box: <colour>_shulker_box is
+          mapped to the dye palette, so a white shulker gets a white plate, a red
+          one a red plate, and an undyed box keeps the purple. Text, stack counts
+          and slot wells switch to dark ink on a light plate (white, yellow,
+          light grey) and stay white on a dark one.
+        - Offset X / Offset Y settings place the panel relative to the cursor so
+          it can be lined up with the tooltip. The old "flip to the other side
+          near a screen edge" rule is gone because it would break that
+          alignment; the panel is only clamped inside the screen now.
+        - Icons for the reported misses: book -> book_normal, writable_book,
+          written_book, enchanted_book, and dragon_breath -> dragons_breath.
+          Also added the other ids from the vanilla item atlas whose file name
+          differs: cod/cooked_cod/salmon/cooked_salmon/tropical_fish/pufferfish
+          -> fish_*, rabbit -> rabbit_raw, nautilus_shell -> nautilus,
+          heart_of_the_sea -> heartofthesea_closed, recovery_compass ->
+          recovery_compass_item, shield -> entity/shield, <mob>_spawn_egg ->
+          spawn_eggs/spawn_egg_<mob>, and record_* -> music_disc_*.
+
+Checks
+    out/build/run-build.bat: exit 0, Latite.dll 5300224 bytes.
+
+Not verified in game.
+
+AI_CHANGELOG.txt: this entry.

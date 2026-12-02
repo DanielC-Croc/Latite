@@ -76,6 +76,9 @@ private:
     std::string lastTagProbe;
 
     std::string lastScreenName;
+    // Short id of the hovered shulker ("white_shulker_box"), used to tint the
+    // panel with the box's own colour.
+    std::string panelColour;
     std::vector<std::wstring> debugLines;
     std::chrono::steady_clock::time_point debugAt {};
 
@@ -86,6 +89,8 @@ private:
     ValueType showCounts = BoolValue(true);
     ValueType showDebug = BoolValue(false);
     ValueType panelScale = FloatValue(1.5f);
+    ValueType panelOffsetX = FloatValue(16.f);
+    ValueType panelOffsetY = FloatValue(16.f);
     ValueType background = BoolValue(true);
     ValueType bgOpacity = FloatValue(0.9f);
 };

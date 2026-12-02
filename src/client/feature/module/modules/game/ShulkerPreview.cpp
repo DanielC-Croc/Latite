@@ -320,6 +320,22 @@ std::vector<std::string> iconCandidates(std::string name) {
         { "acacia_door", "textures/items/door_acacia" },
         { "dark_oak_door", "textures/items/door_dark_oak" },
         { "iron_door", "textures/items/door_iron" },
+        { "book", "textures/items/book_normal" },
+        { "writable_book", "textures/items/book_writable" },
+        { "written_book", "textures/items/book_written" },
+        { "enchanted_book", "textures/items/book_enchanted" },
+        { "dragon_breath", "textures/items/dragons_breath" },
+        { "cod", "textures/items/fish_raw" },
+        { "cooked_cod", "textures/items/fish_cooked" },
+        { "salmon", "textures/items/fish_salmon_raw" },
+        { "cooked_salmon", "textures/items/fish_salmon_cooked" },
+        { "tropical_fish", "textures/items/fish_clownfish_raw" },
+        { "pufferfish", "textures/items/fish_pufferfish_raw" },
+        { "rabbit", "textures/items/rabbit_raw" },
+        { "nautilus_shell", "textures/items/nautilus" },
+        { "heart_of_the_sea", "textures/items/heartofthesea_closed" },
+        { "recovery_compass", "textures/items/recovery_compass_item" },
+        { "shield", "textures/entity/shield" },
     };
     for (auto const& rename : renames) {
         if (name == rename.id) add(std::string(rename.path));
@@ -392,6 +408,17 @@ std::vector<std::string> iconCandidates(std::string name) {
     if (name.starts_with("golden_")) addBase("gold_" + name.substr(7));
     if (name.starts_with("wooden_")) addBase("wood_" + name.substr(7));
 
+    // Spawn eggs live in their own folder under their old key spelling
+    // (cow_spawn_egg -> spawn_eggs/spawn_egg_cow), and music discs moved from
+    // record_* to music_disc_*.
+    constexpr std::string_view eggSuffix = "_spawn_egg";
+    if (name.ends_with(eggSuffix) && name.size() > eggSuffix.size()) {
+        const std::string mob = name.substr(0, name.size() - eggSuffix.size());
+        add("textures/items/spawn_eggs/spawn_egg_" + mob);
+    }
+    constexpr std::string_view recordPrefix = "record_";
+    if (name.starts_with(recordPrefix)) addBase("music_disc_" + name.substr(recordPrefix.size()));
+
     // Block items often borrow a face of the block model instead of a file
     // named after the id: furnace is furnace_front_off, chest is chest_front,
     // torch is torch_on, hopper is hopper_outside. Tried last, once every
@@ -402,6 +429,34 @@ std::vector<std::string> iconCandidates(std::string name) {
     for (auto face : faces) add("textures/blocks/" + name + std::string(face));
 
     return paths;
+}
+
+// Bedrock names every dyed shulker box <colour>_shulker_box and paints its lid
+// with the dye colour, so the panel can take the colour of the box itself.
+d2d::Color shulkerColour(std::string name) {
+    static constexpr struct {
+        std::string_view name;
+        std::uint32_t rgb;
+    } colours[] {
+        { "white", 0xF9FFFE },      { "orange", 0xF9801D }, { "magenta", 0xC74EBD }, { "light_blue", 0x3AB3DA },
+        { "yellow", 0xFED83D },     { "lime", 0x80C71F },   { "pink", 0xF38BAA },    { "gray", 0x474F52 },
+        { "light_gray", 0x9D9D97 }, { "cyan", 0x169C9C },   { "purple", 0x8932B8 },  { "blue", 0x3C44AA },
+        { "brown", 0x835432 },      { "green", 0x5E7C16 },  { "red", 0xB02E26 },     { "black", 0x1D1D21 },
+    };
+
+    if (name.starts_with("minecraft:")) name.erase(0, 10);
+    const std::size_t suffix = name.find("_shulker_box");
+    if (suffix != std::string::npos) name.resize(suffix);
+
+    for (auto const& colour : colours) {
+        if (name != colour.name) continue;
+        return d2d::Color(static_cast<float>((colour.rgb >> 16) & 0xFF) / 255.f,
+                          static_cast<float>((colour.rgb >> 8) & 0xFF) / 255.f,
+                          static_cast<float>(colour.rgb & 0xFF) / 255.f, 1.f);
+    }
+
+    // The undyed box is the purple one.
+    return d2d::Color(0.54f, 0.20f, 0.72f, 1.f);
 }
 
 void drawDebugPanel(std::vector<std::wstring> const& lines) {
@@ -790,6 +845,10 @@ ShulkerPreview::ShulkerPreview()
     Eventing::get().listen<RenderOverlayEvent, &ShulkerPreview::onRenderOverlay>(this, 5, true);
     addSliderSetting("scale", L"Size", L"How large the preview panel is drawn.", panelScale, FloatValue(0.75f),
                      FloatValue(3.f), FloatValue(0.25f));
+    addSliderSetting("offsetx", L"Offset X", L"Pixels right of the cursor. Negative moves it left.",
+                     panelOffsetX, FloatValue(-400.f), FloatValue(400.f), FloatValue(1.f));
+    addSliderSetting("offsety", L"Offset Y", L"Pixels below the cursor. Negative moves it up.",
+                     panelOffsetY, FloatValue(-400.f), FloatValue(400.f), FloatValue(1.f));
     addSetting("counts", L"Show stack counts", L"Draw the item count in each occupied slot.", showCounts);
     addSetting("background", L"Background", L"Draw a plate behind the slots.", background);
 
@@ -1185,19 +1244,35 @@ void ShulkerPreview::drawPreview(SDK::MinecraftUIRenderContext& ctx, std::vector
 
     const d2d::Rect panel { panelX, panelY, panelX + width, panelY + height };
 
+    // The plate takes the shulker's own colour, so a white box gets a white
+    // frame. Text and slot wells flip to dark on a light plate so they stay
+    // readable on a white or yellow one.
+    d2d::Color tint = shulkerColour(panelColour);
+    const float luminance = 0.2126f * tint.r + 0.7152f * tint.g + 0.0722f * tint.b;
+    const bool lightPlate = luminance > 0.45f;
+    const d2d::Color textColour =
+        lightPlate ? d2d::Color(0.08f, 0.08f, 0.10f, 1.f) : d2d::Color(1.f, 1.f, 1.f, 1.f);
+    const d2d::Color wellFill = lightPlate ? d2d::Color(0.f, 0.f, 0.f, 0.10f) : d2d::Color(1.f, 1.f, 1.f, 0.05f);
+    const d2d::Color wellBorder =
+        lightPlate ? d2d::Color(0.f, 0.f, 0.f, 0.18f) : d2d::Color(1.f, 1.f, 1.f, 0.10f);
+    const d2d::Color shadowColour =
+        lightPlate ? d2d::Color(1.f, 1.f, 1.f, 0.55f) : d2d::Color(0.f, 0.f, 0.f, 0.85f);
+    d2d::Color emptyColour = textColour;
+    emptyColour.a *= 0.75f;
+
     if (std::get<BoolValue>(background)) {
-        d2d::Color fill(0.07f, 0.07f, 0.08f, 1.f);
-        fill.a *= std::clamp(static_cast<float>(std::get<FloatValue>(bgOpacity)), 0.f, 1.f);
+        d2d::Color fill = tint;
+        fill.a = std::clamp(static_cast<float>(std::get<FloatValue>(bgOpacity)), 0.f, 1.f);
         dc.fillRoundedRectangle(panel, fill, radius);
     }
-    dc.drawRoundedRectangle(panel, d2d::Color(0.32f, 0.32f, 0.35f, 1.f), radius, 1.f);
+    dc.drawRoundedRectangle(panel, lightPlate ? tint * 0.55f : tint + 0.28f, radius, 1.f);
 
     for (int slot = 0; slot < slotCount; ++slot) {
         const float x = panelX + pad + static_cast<float>(slot % columns) * stride;
         const float y = panelY + pad + static_cast<float>(slot / columns) * stride;
         const d2d::Rect well { x, y, x + cell, y + cell };
-        dc.fillRoundedRectangle(well, d2d::Color(1.f, 1.f, 1.f, 0.05f), 3.f * scale);
-        dc.drawRoundedRectangle(well, d2d::Color(1.f, 1.f, 1.f, 0.10f), 3.f * scale, 1.f);
+        dc.fillRoundedRectangle(well, wellFill, 3.f * scale);
+        dc.drawRoundedRectangle(well, wellBorder, 3.f * scale, 1.f);
     }
 
     // The plate and well calls above already submitted their meshes; the icons
@@ -1220,7 +1295,7 @@ void ShulkerPreview::drawPreview(SDK::MinecraftUIRenderContext& ctx, std::vector
             const std::string shortName = shortItemName(item.name);
             const std::wstring label(shortName.begin(), shortName.end());
             if (!label.empty()) {
-                dc.drawText({ x, y, x + cell, y + cell }, label, d2d::Color(0.92f, 0.92f, 0.92f, 1.f),
+                dc.drawText({ x, y, x + cell, y + cell }, label, textColour,
                             Renderer::FontSelection::PrimaryRegular, 8.f * scale, DWRITE_TEXT_ALIGNMENT_CENTER,
                             DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
             }
@@ -1231,16 +1306,16 @@ void ShulkerPreview::drawPreview(SDK::MinecraftUIRenderContext& ctx, std::vector
             const d2d::Rect countRect { x, y + cell * 0.45f, x + cell - scale, y + cell - scale };
             // Shadow first, so the count stays readable over bright icons.
             dc.drawText({ countRect.left + 1.f, countRect.top + 1.f, countRect.right + 1.f, countRect.bottom + 1.f },
-                        text, d2d::Color(0.f, 0.f, 0.f, 0.85f), Renderer::FontSelection::PrimaryRegular,
-                        9.f * scale, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_FAR, false);
-            dc.drawText(countRect, text, d2d::Color(1.f, 1.f, 1.f, 1.f), Renderer::FontSelection::PrimaryRegular,
-                        9.f * scale, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_FAR, false);
+                        text, shadowColour, Renderer::FontSelection::PrimaryRegular, 9.f * scale,
+                        DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_FAR, false);
+            dc.drawText(countRect, text, textColour, Renderer::FontSelection::PrimaryRegular, 9.f * scale,
+                        DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_FAR, false);
         }
     }
 
     if (items.empty()) {
         dc.drawText({ panelX + pad, panelY + pad, panelX + width - pad, panelY + height - pad },
-                    L"Empty (" + cachedEmptyReason + L")", d2d::Color(0.75f, 0.75f, 0.75f, 1.f),
+                    L"Empty (" + cachedEmptyReason + L")", emptyColour,
                     Renderer::FontSelection::PrimaryRegular, 9.f * scale, DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
     }
@@ -1297,6 +1372,12 @@ void ShulkerPreview::onRenderLayer(Event& evGeneric) {
         cachedAt = now;
         cachedStack = stack;
         cachedContents = readContents(stack, cachedEmptyReason);
+
+        panelColour.clear();
+        if (SDK::Item* item = stack->getItem()) {
+            panelColour = lower(item->id.getString());
+            if (panelColour.empty()) panelColour = lower(item->namespacedId.getString());
+        }
     }
 
     if (debug) {
@@ -1334,11 +1415,12 @@ void ShulkerPreview::onRenderLayer(Event& evGeneric) {
     const float width = panelWidth * scale;
     const float height = panelHeight * scale;
 
-    constexpr float gap = 16.f;
-    float panelX = mouse.x + gap;
-    float panelY = mouse.y + gap;
-    if (panelX + width > screen.x - 4.f) panelX = mouse.x - width - gap;
-    if (panelY + height > screen.y - 4.f) panelY = mouse.y - height - gap;
+    // The offset is what lines the panel up with the tooltip, so it is used as
+    // given instead of flipping sides at the screen edge; only clamping applies.
+    const float offsetX = static_cast<float>(std::get<FloatValue>(panelOffsetX));
+    const float offsetY = static_cast<float>(std::get<FloatValue>(panelOffsetY));
+    float panelX = mouse.x + offsetX;
+    float panelY = mouse.y + offsetY;
     panelX = std::clamp(panelX, 4.f, (std::max)(4.f, screen.x - width - 4.f));
     panelY = std::clamp(panelY, 4.f, (std::max)(4.f, screen.y - height - 4.f));
 
