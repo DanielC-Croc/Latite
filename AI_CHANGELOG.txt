@@ -3724,3 +3724,32 @@ Checks
 Not verified in game.
 
 AI_CHANGELOG.txt: this entry.
+
+=== Pass 166 - Shulker Preview: audit fixes for colour and offsets (2026-12-02) ===
+Found by reviewing Pass 165.
+
+Changed
+    src/client/feature/module/modules/game/ShulkerPreview.cpp
+        - Placement: clamping near a screen edge could slide the panel back under
+          the pointer, which is the overlap the Offset X/Y settings exist to
+          avoid. If the clamped rectangle covers the cursor it now moves to the
+          mirrored position on the other side of it; an offset that fits is
+          used exactly as given.
+        - Border: built from channels instead of tint * 0.55f / tint + 0.28f,
+          because the colour operators also scale alpha (a light plate got a 55%
+          transparent edge) and adding could push a channel past 1.0.
+        - Ink: picked by sRGB relative luminance and the white/black contrast
+          crossover (0.179) instead of a 0.45 cut, which had put white text on
+          magenta where black reads better.
+        - The plain shulker_box had no icon at all: shulker_top_<colour> only
+          matched the dyed ids, so the undyed box now maps to
+          shulker_top_purple.
+        - Spawn eggs try spawn_eggs/spawn_egg_<mob> before the two generic
+          paths, which are guaranteed misses.
+        - Dropped the record_* -> music_disc_* rule: textures/items/record_<name>
+          exists for most discs, so the rule only added a failed lookup.
+
+Checks
+    out/build/run-build.bat: exit 0, Latite.dll 5300224 bytes.
+
+Not verified in game.

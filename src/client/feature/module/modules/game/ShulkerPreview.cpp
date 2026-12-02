@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string_view>
@@ -336,6 +337,7 @@ std::vector<std::string> iconCandidates(std::string name) {
         { "heart_of_the_sea", "textures/items/heartofthesea_closed" },
         { "recovery_compass", "textures/items/recovery_compass_item" },
         { "shield", "textures/entity/shield" },
+        { "shulker_box", "textures/blocks/shulker_top_purple" },
     };
     for (auto const& rename : renames) {
         if (name == rename.id) add(std::string(rename.path));
@@ -395,6 +397,15 @@ std::vector<std::string> iconCandidates(std::string name) {
     }
     if (name == "terracotta") add("textures/blocks/hardened_clay");
 
+    // Spawn eggs live in their own folder under the old key spelling
+    // (cow_spawn_egg -> spawn_eggs/spawn_egg_cow), so that path goes first: the
+    // two generic candidates below it are guaranteed misses.
+    constexpr std::string_view eggSuffix = "_spawn_egg";
+    if (name.ends_with(eggSuffix) && name.size() > eggSuffix.size()) {
+        const std::string mob = name.substr(0, name.size() - eggSuffix.size());
+        add("textures/items/spawn_eggs/spawn_egg_" + mob);
+    }
+
     addBase(name);
     // Swapping the two words knows golden_apple -> apple_golden and oak_planks ->
     // planks_oak, but only for a single split: cooked_beef works, while
@@ -407,17 +418,6 @@ std::vector<std::string> iconCandidates(std::string name) {
     // golden_sword -> gold_sword, wooden_axe -> wood_axe.
     if (name.starts_with("golden_")) addBase("gold_" + name.substr(7));
     if (name.starts_with("wooden_")) addBase("wood_" + name.substr(7));
-
-    // Spawn eggs live in their own folder under their old key spelling
-    // (cow_spawn_egg -> spawn_eggs/spawn_egg_cow), and music discs moved from
-    // record_* to music_disc_*.
-    constexpr std::string_view eggSuffix = "_spawn_egg";
-    if (name.ends_with(eggSuffix) && name.size() > eggSuffix.size()) {
-        const std::string mob = name.substr(0, name.size() - eggSuffix.size());
-        add("textures/items/spawn_eggs/spawn_egg_" + mob);
-    }
-    constexpr std::string_view recordPrefix = "record_";
-    if (name.starts_with(recordPrefix)) addBase("music_disc_" + name.substr(recordPrefix.size()));
 
     // Block items often borrow a face of the block model instead of a file
     // named after the id: furnace is furnace_front_off, chest is chest_front,
@@ -1248,8 +1248,13 @@ void ShulkerPreview::drawPreview(SDK::MinecraftUIRenderContext& ctx, std::vector
     // frame. Text and slot wells flip to dark on a light plate so they stay
     // readable on a white or yellow one.
     d2d::Color tint = shulkerColour(panelColour);
-    const float luminance = 0.2126f * tint.r + 0.7152f * tint.g + 0.0722f * tint.b;
-    const bool lightPlate = luminance > 0.45f;
+    // Pick the ink by contrast rather than by eye: relative luminance (sRGB
+    // gamma), where white only wins above the crossover of the two ratios.
+    const auto linear = [](float c) {
+        return c <= 0.03928f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    };
+    const float luminance = 0.2126f * linear(tint.r) + 0.7152f * linear(tint.g) + 0.0722f * linear(tint.b);
+    const bool lightPlate = luminance > 0.179f;
     const d2d::Color textColour =
         lightPlate ? d2d::Color(0.08f, 0.08f, 0.10f, 1.f) : d2d::Color(1.f, 1.f, 1.f, 1.f);
     const d2d::Color wellFill = lightPlate ? d2d::Color(0.f, 0.f, 0.f, 0.10f) : d2d::Color(1.f, 1.f, 1.f, 0.05f);
@@ -1265,7 +1270,13 @@ void ShulkerPreview::drawPreview(SDK::MinecraftUIRenderContext& ctx, std::vector
         fill.a = std::clamp(static_cast<float>(std::get<FloatValue>(bgOpacity)), 0.f, 1.f);
         dc.fillRoundedRectangle(panel, fill, radius);
     }
-    dc.drawRoundedRectangle(panel, lightPlate ? tint * 0.55f : tint + 0.28f, radius, 1.f);
+    // Built from channels so the alpha stays at 1 on a light plate and a bright
+    // dye cannot push a channel past 1.0 on a dark one.
+    const d2d::Color border =
+        lightPlate ? d2d::Color(tint.r * 0.55f, tint.g * 0.55f, tint.b * 0.55f, 1.f)
+                   : d2d::Color(std::min(tint.r + 0.28f, 1.f), std::min(tint.g + 0.28f, 1.f),
+                                std::min(tint.b + 0.28f, 1.f), 1.f);
+    dc.drawRoundedRectangle(panel, border, radius, 1.f);
 
     for (int slot = 0; slot < slotCount; ++slot) {
         const float x = panelX + pad + static_cast<float>(slot % columns) * stride;
@@ -1415,14 +1426,22 @@ void ShulkerPreview::onRenderLayer(Event& evGeneric) {
     const float width = panelWidth * scale;
     const float height = panelHeight * scale;
 
-    // The offset is what lines the panel up with the tooltip, so it is used as
-    // given instead of flipping sides at the screen edge; only clamping applies.
+    // The offset lines the panel up with the tooltip, so it is honoured as given.
+    // Clamping near an edge can slide it back under the pointer, which is exactly
+    // what the offset is meant to avoid, so then it goes to the mirrored position
+    // on the other side of the cursor.
     const float offsetX = static_cast<float>(std::get<FloatValue>(panelOffsetX));
     const float offsetY = static_cast<float>(std::get<FloatValue>(panelOffsetY));
-    float panelX = mouse.x + offsetX;
-    float panelY = mouse.y + offsetY;
-    panelX = std::clamp(panelX, 4.f, (std::max)(4.f, screen.x - width - 4.f));
-    panelY = std::clamp(panelY, 4.f, (std::max)(4.f, screen.y - height - 4.f));
+    const auto place = [](float wanted, float size, float cursor, float limit) {
+        const float maxPos = (std::max)(4.f, limit - size - 4.f);
+        float pos = std::clamp(wanted, 4.f, maxPos);
+        if (pos != wanted && cursor >= pos && cursor <= pos + size) {
+            pos = std::clamp(2.f * cursor - wanted - size, 4.f, maxPos);
+        }
+        return pos;
+    };
+    const float panelX = place(mouse.x + offsetX, width, mouse.x, screen.x);
+    const float panelY = place(mouse.y + offsetY, height, mouse.y, screen.y);
 
     // The container's own clipping rectangle must not cut the panel off, and
     // whatever it left set has to be restored for the layers after it.
