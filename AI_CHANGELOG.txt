@@ -3480,3 +3480,80 @@ same map layout. The panel's debug overlay reports which offset matched and the
 probe string, which is the first thing to read when testing.
 
 AI_CHANGELOG.txt: this entry.
+
+=== Pass 159 - Shulker Preview: in-game probe, map offset is searched (2026-12-02) ===
+First in-game run of Pass 158. User debug on a white shulker box holding items:
+    screen: inventory_screen | controller: live | slot: hotbar_items[0] -> 0
+    item: white_shulker_box | nbt: 0 bytes, 0 items
+    tag: offset -1, id slot -1, string slot -1
+    tag probe: 16: not a map | 24: not a map | 32: unreadable | reason: no tag
+
+What the probe proves
+    - +0x10 holds a readable non-null pointer, so mUserData is at 0x10 as the
+      headers say; a null there would have printed "null".
+    - +0x18 behaves like mBlock (a real object pointer that is not a map) and
+      +0x20 like the packed aux/count word (unreadable as a pointer), which is
+      the 1.26.60 layout exactly. So the ItemStackBase field positions are right.
+    - What is wrong is inside the tag: the object at +0x10 has no MSVC std::map
+      at +0x08, which is why both the structural read and the old toString path
+      found nothing.
+
+Changed
+    describeTagAt now looks for a map at +0x00, +0x08, +0x10 and +0x18 and names
+    the offset it found one at (or "empty map@XX"), instead of assuming +0x08.
+    readContentsStructurally tries those four offsets with compoundHasKey as the
+    validator and reads Items from whichever one holds it, so a moved map is
+    read rather than reported. A miss now says which stage failed (no map at
+    any offset, map without Items, not a list, element type, empty list, fault).
+    Two new debug lines dump the first 0x60 bytes of the ItemStack as hex words,
+    so the next report shows the real field layout even if the tag is not a
+    CompoundTag at all.
+
+Checks
+    out/build/run-build.bat (cmake --build) exit 0, Latite.dll 5277184 bytes.
+
+Not verified in game. One more hover with Debug on decides it: the probe line
+will read "map@08 'Items' x1", "map@10 'Items' x1" (moved map), or
+"empty map@08" (the stack really carries no user data).
+
+AI_CHANGELOG.txt: this entry.
+
+=== Pass 160 - Shulker Preview: SSO keys were why nothing read (2026-12-02) ===
+Pass 159 read the in-game probe as "the child map is not at +0x08". That was
+wrong: the probe could not read any key at all.
+
+Cause
+    readStdString took the data pointer from +0x00 of every std::string. MSVC
+    keeps strings of 15 characters or less inline, with the characters at the
+    object itself and no pointer there. Every NBT key ("Items", "Name", "Count",
+    "Slot") and most item names ("minecraft:stone", 15 characters) are that
+    short, so the read failed on a map that was exactly where the headers say it
+    was. That one function is why the structural read, the key check and the
+    item-name read all reported nothing.
+
+Fixed
+    readStdString uses the inline characters when capacity <= 15 and the pointer
+    otherwise. Verified offline against a real std::map with the same MSVC STL:
+    the node key "Items" (5, SSO), a 15-character SSO string and 16-, 23- and
+    44-character heap strings all round-trip, and an empty string is rejected.
+
+Also
+    describeTagAt's "empty map" branch now requires the real sentinel shape (left
+    child points at the sentinel, _Isnil set), so an IntTag or an empty string
+    field no longer looks like an empty map.
+    The four-offset map scan from Pass 159 stays as a fallback: if +0x08 is wrong
+    in 1.26.65 the read follows the map to where it really is, and the probe
+    reports which offset it used.
+
+Checks
+    out/build/run-build.bat (cmake --build) exit 0, Latite.dll 5277696 bytes.
+    Offline SSO/heap string probe: every case passes.
+
+Not verified in game. The next hover decides it: "map@08 'Items' xN" with the
+items drawn, or a probe line naming the stage that still fails.
+
+Caveat: the structural scan is IsBadReadPtr-guarded at every step but is not
+SEH-wrapped (readItemsRaw is). A node freed by another thread between a check
+and the read could still fault. The module is parked in Development.
+
+AI_CHANGELOG.txt: this entry.

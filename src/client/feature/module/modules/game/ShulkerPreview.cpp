@@ -339,8 +339,12 @@ bool readStdString(char const* p, std::string& out) {
     std::memcpy(&capacity, p + 0x18, sizeof(capacity));
     if (size == 0 || size > 64 || capacity < size) return false;
 
-    char const* data = nullptr;
-    std::memcpy(&data, p, sizeof(data));
+    // MSVC keeps strings of 15 characters or less inline: the characters start
+    // at the object itself and +0x00 is not a pointer. Every NBT key ("Items",
+    // "Name", "Count", "Slot") is that short, so reading +0x00 as a pointer
+    // made the whole map walk fail on keys that were perfectly readable.
+    char const* data = p;
+    if (capacity > 15) std::memcpy(&data, p, sizeof(data));
     if (!data || IsBadReadPtr(data, size)) return false;
 
     for (std::size_t i = 0; i < size; ++i) {
@@ -355,13 +359,14 @@ bool readStdString(char const* p, std::string& out) {
 // CompoundTag stores its children in an MSVC std::map at +0x8 (vtable first).
 // Walk it without calling a single virtual: if a node key is the one we want,
 // the object really is a compound tag and its vtable can be trusted afterwards.
-bool compoundHasKey(void* tag, std::string_view wanted) {
-    if (!tag || IsBadReadPtr(tag, 0x18)) return false;
+bool compoundHasKey(void* tag, int mapOffset, std::string_view wanted) {
+    if (!tag || IsBadReadPtr(tag, static_cast<std::size_t>(mapOffset) + 0x18)) return false;
 
-    const std::size_t count = *reinterpret_cast<std::size_t*>(reinterpret_cast<char*>(tag) + 0x10);
+    auto* base = reinterpret_cast<char*>(tag) + mapOffset;
+    const std::size_t count = *reinterpret_cast<std::size_t*>(base + 0x08);
     if (count == 0 || count > 64) return false;
 
-    auto* head = *reinterpret_cast<char**>(reinterpret_cast<char*>(tag) + 0x8);
+    auto* head = *reinterpret_cast<char**>(base);
     if (!head || IsBadReadPtr(head, 0x20)) return false;
 
     auto* node = *reinterpret_cast<char**>(head);
@@ -408,23 +413,69 @@ std::string callToString(void* tag, int slot) {
     return out;
 }
 
-// Read-only summary of what sits at a candidate pointer, used when no offset
-// yields a tag so the next build can be aimed at the real field.
+std::string hexOffset(int offset) { return std::format("{:02X}", offset); }
+
+// Hex words of an object, so one run shows which slot holds a heap pointer and
+// which holds a packed small value.
+std::string describeWords(void const* object, std::size_t offset, int count) {
+    auto const* bytes = static_cast<char const*>(object) + offset;
+    if (IsBadReadPtr(bytes, static_cast<std::size_t>(count) * sizeof(std::uint64_t))) return "?";
+
+    std::string out;
+    for (int i = 0; i < count; ++i) {
+        std::uint64_t word = 0;
+        std::memcpy(&word, bytes + i * sizeof(word), sizeof(word));
+        if (!out.empty()) out += ' ';
+        out += std::format("{:016X}", word);
+    }
+    return out;
+}
+
+// Read-only summary of what sits at a candidate pointer. It does not assume the
+// child map is at +0x08: it looks for an MSVC std::map in each 8-byte slot of the
+// first 0x20 bytes and names the offset it found one at, so a moved member says
+// where it moved to instead of printing "not a map" again.
 std::string describeTagAt(void* tag) {
     if (!tag) return "null";
-    if (IsBadReadPtr(tag, 0x18)) return "unreadable";
+    if (IsBadReadPtr(tag, 0x28)) return "unreadable";
 
-    const std::size_t count = *reinterpret_cast<std::size_t*>(reinterpret_cast<char*>(tag) + 0x10);
-    auto* head = *reinterpret_cast<char**>(reinterpret_cast<char*>(tag) + 0x8);
+    std::string found;
+    for (const int offset : {0x00, 0x08, 0x10, 0x18}) {
+        auto* base = static_cast<char*>(tag) + offset;
+        std::size_t size = 0;
+        char* head = nullptr;
+        std::memcpy(&head, base, sizeof(head));
+        std::memcpy(&size, base + 0x08, sizeof(size));
 
-    std::string key;
-    if (head && !IsBadReadPtr(head, 0x20)) {
-        auto* node = *reinterpret_cast<char**>(head);
-        if (node && node != head && !IsBadReadPtr(node, 0x40) && readStdString(node + 0x20, key)) {
-            return "map '" + key + "' x" + std::to_string(count);
+        std::string entry;
+        if (size == 0) {
+            // An empty MSVC map has a sentinel whose left child points at itself
+            // and whose _Isnil byte is set. Without both checks any object with a
+            // non-null first word and a zero second word looks "empty".
+            if (head && !IsBadReadPtr(head, 0x20)) {
+                char* left = nullptr;
+                unsigned char isNil = 0;
+                std::memcpy(&left, head, sizeof(left));
+                std::memcpy(&isNil, head + 0x19, sizeof(isNil));
+                if (left == head && isNil != 0) entry = "empty map@" + hexOffset(offset);
+            }
+        } else if (size <= 64 && head && !IsBadReadPtr(head, 0x20)) {
+            auto* node = *reinterpret_cast<char**>(head);
+            if (node && node != head && !IsBadReadPtr(node, 0x40)) {
+                std::string key;
+                if (readStdString(node + 0x20, key) && !key.empty()) {
+                    entry = "map@" + hexOffset(offset) + " '" + key + "' x" + std::to_string(size);
+                }
+            }
+        }
+
+        if (!entry.empty()) {
+            if (!found.empty()) found += " | ";
+            found += entry;
         }
     }
-    return "not a map";
+
+    return found.empty() ? "no map in first 0x20" : found;
 }
 
 // Why a structural read produced nothing. The next in-game test has to be able
@@ -465,12 +516,14 @@ struct RawTagItem {
 // function is called and nothing can enter a foreign function. The map is
 // validated by compoundHasKey() before this runs; the __try is only a backstop
 // for a stale pointer deep in the tree.
-bool readItemsRaw(void* tagPtr, RawTagItem* out, int maxItems, int& outCount, int& failure, int& detail) {
+bool readItemsRaw(void* tagPtr, int mapOffset, RawTagItem* out, int maxItems, int& outCount, int& failure,
+                  int& detail) {
     outCount = 0;
     failure = static_cast<int>(ItemsFailure::NoKey);
     detail = 0;
     __try {
-        auto const& tags = static_cast<SDK::CompoundTag const*>(tagPtr)->tags();
+        auto const& tags =
+            *reinterpret_cast<SDK::CompoundTag::TagMap const*>(static_cast<char const*>(tagPtr) + mapOffset);
         auto listIt = tags.find("Items");
         if (listIt == tags.end()) listIt = tags.find("items");
         if (listIt == tags.end()) return false;
@@ -552,7 +605,7 @@ TagRead readItemTag(SDK::ItemStackBase* stack) {
         if (!result.probe.empty()) result.probe += " | ";
         result.probe += std::to_string(offset) + ": " + describeTagAt(tag);
 
-        if (!tag || !compoundHasKey(tag, "Items")) continue;
+        if (!tag || !compoundHasKey(tag, 0x08, "Items")) continue;
 
         const int idSlot = findTagIdSlot(tag);
         if (idSlot <= 1) continue;
@@ -797,8 +850,19 @@ bool ShulkerPreview::readContentsStructurally(SDK::ItemStackBase* stack, std::ve
         // compoundHasKey is the validation that the pointer really is a map, so it
         // has to run before std::map::find touches anything. Either key spelling
         // is accepted here, matching the text path below.
-        if (!tag || (!compoundHasKey(tag, "Items") && !compoundHasKey(tag, "items"))) {
-            if (shape.rfind("map '", 0) == 0) probe += " [map without Items]";
+        // The child map is at +0x08 in the 1.26.60 headers, but this client is
+        // 1.26.65; if it moved, every slot is tried and the one that really holds
+        // an Items map is used. compoundHasKey validates each candidate first, so
+        // an offset that is not a map is never handed to std::map.
+        int mapOffset = -1;
+        for (const int candidate : {0x08, 0x10, 0x00, 0x18}) {
+            if (compoundHasKey(tag, candidate, "Items") || compoundHasKey(tag, candidate, "items")) {
+                mapOffset = candidate;
+                break;
+            }
+        }
+        if (mapOffset < 0) {
+            probe += shape.find("no map") != std::string::npos ? " [no map at 00/08/10/18]" : " [map without Items]";
             continue;
         }
 
@@ -806,12 +870,13 @@ bool ShulkerPreview::readContentsStructurally(SDK::ItemStackBase* stack, std::ve
         int count = 0;
         int failure = 0;
         int detail = 0;
-        if (!readItemsRaw(tag, raw.data(), slotCount, count, failure, detail)) {
-            probe += " [";
+        if (!readItemsRaw(tag, mapOffset, raw.data(), slotCount, count, failure, detail)) {
+            probe += " [map@" + hexOffset(mapOffset) + ": ";
             probe += describeItemsFailure(failure, detail);
             probe += "]";
             continue;
         }
+        probe += " [map@" + hexOffset(mapOffset) + "]";
 
         std::vector<ContentItem> parsed;
         parsed.reserve(static_cast<std::size_t>(count));
@@ -1046,6 +1111,10 @@ void ShulkerPreview::onRenderOverlay(Event& evGeneric) {
                              std::to_wstring(lastTagStringSlot));
         if (lastTagOffset < 0 && !lastTagProbe.empty()) {
             debugLines.push_back(L"tag probe: " + util::StrToWStr(lastTagProbe));
+        }
+        if (stack) {
+            debugLines.push_back(L"obj +00: " + util::StrToWStr(describeWords(stack, 0x00, 6)));
+            debugLines.push_back(L"obj +30: " + util::StrToWStr(describeWords(stack, 0x30, 6)));
         }
         if (cachedContents.empty()) debugLines.push_back(L"reason: " + cachedEmptyReason);
     }
